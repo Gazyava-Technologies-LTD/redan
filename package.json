@@ -1,0 +1,32 @@
+{
+  "name": "redan",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "test": "node tests/editor.mjs"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "@tauri-apps/api": "^2",
+    "lucide-react": "^0.545.0",
+    "@fontsource-variable/inter": "^5.2.5",
+    "@fontsource/jetbrains-mono": "^5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "~5.9.3",
+    "vite": "^7",
+    "@vitejs/plugin-react": "^5",
+    "@tailwindcss/vite": "^4",
+    "tailwindcss": "^4",
+    "prettier": "^3",
+    "playwright": "^1.55.0"
+  }
+}
