@@ -6,6 +6,8 @@ import { frame } from "../io";
 import { contains, region, type Rect, type Point } from "../model";
 type Area = Rect & { id?: number };
 export function Capture({ mode: initialMode }: { mode: string }) {
+  const portal = new URLSearchParams(location.search).has("portal");
+  const [ratio, aspect] = useState(0);
   const [mode, choose] = useState(initialMode);
   const [drawing, draw] = useState(false);
   const ref = useRef<HTMLCanvasElement>(null);
@@ -32,6 +34,7 @@ export function Capture({ mode: initialMode }: { mode: string }) {
         const c = ref.current!;
         c.width = image.width;
         c.height = image.height;
+        aspect(image.width / image.height);
         c.getContext("2d")!.drawImage(image, 0, 0);
         areas.current = await invoke<Area[]>("reveal");
         if (mode === "screen") set(full());
@@ -45,16 +48,20 @@ export function Capture({ mode: initialMode }: { mode: string }) {
   useEffect(() => {
     set(mode === "screen" ? full() : undefined);
   }, [mode]);
-  const pos = (e: React.PointerEvent) => ({
-    x: Math.round(
-      (Math.max(0, Math.min(innerWidth, e.clientX)) * ref.current!.width) /
-        innerWidth,
-    ),
-    y: Math.round(
-      (Math.max(0, Math.min(innerHeight, e.clientY)) * ref.current!.height) /
-        innerHeight,
-    ),
-  });
+  const pos = (e: React.PointerEvent) => {
+    const canvas = ref.current!;
+    const box = canvas.getBoundingClientRect();
+    return {
+      x: Math.round(
+        Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) *
+          canvas.width,
+      ),
+      y: Math.round(
+        Math.max(0, Math.min(1, (e.clientY - box.top) / box.height)) *
+          canvas.height,
+      ),
+    };
+  };
   const find = (p: Point) =>
     mode === "screen" ? full() : areas.current.find((a) => contains(a, p));
   const w = ref.current?.width || 1,
@@ -97,20 +104,34 @@ export function Capture({ mode: initialMode }: { mode: string }) {
         if (area) void done(area);
       }}
     >
-      <canvas ref={ref} />
       <div
-        className="selection"
         style={
-          selection
+          portal && ratio
             ? {
-                left: (selection.x / w) * 100 + "%",
-                top: (selection.y / h) * 100 + "%",
-                width: (selection.width / w) * 100 + "%",
-                height: (selection.height / h) * 100 + "%",
+                position: "absolute",
+                inset: 0,
+                margin: "auto",
+                width: `min(100vw, ${100 * ratio}vh)`,
+                height: `min(100vh, ${100 / ratio}vw)`,
               }
-            : { width: 0, height: 0 }
+            : { position: "absolute", inset: 0 }
         }
-      />
+      >
+        <canvas ref={ref} />
+        <div
+          className="selection"
+          style={
+            selection
+              ? {
+                  left: (selection.x / w) * 100 + "%",
+                  top: (selection.y / h) * 100 + "%",
+                  width: (selection.width / w) * 100 + "%",
+                  height: (selection.height / h) * 100 + "%",
+                }
+              : { width: 0, height: 0 }
+          }
+        />
+      </div>
       {!drawing && (
         <nav
           className="snip"
@@ -125,21 +146,23 @@ export function Capture({ mode: initialMode }: { mode: string }) {
               ["window", "Window", AppWindow],
               ["screen", "Full screen", Monitor],
             ] as const
-          ).map(([key, label, Icon]) => (
-            <button
-              key={key}
-              aria-pressed={mode === key}
-              title={label}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                choose(key);
-                void invoke("change_mode", { mode: key });
-              }}
-            >
-              <Icon />
-              {label}
-            </button>
-          ))}
+          )
+            .filter(([key]) => !portal || key !== "window")
+            .map(([key, label, Icon]) => (
+              <button
+                key={key}
+                aria-pressed={mode === key}
+                title={label}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  choose(key);
+                  if (!portal) void invoke("change_mode", { mode: key });
+                }}
+              >
+                <Icon />
+                {label}
+              </button>
+            ))}
           <em />
           <button
             title="Cancel (Esc)"

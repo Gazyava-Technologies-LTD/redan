@@ -38,6 +38,11 @@
       "icons/icon.ico"
     ],
     "macOS": { "minimumSystemVersion": "12.0" },
+    "linux": {
+      "deb": {
+        "depends": ["gstreamer1.0-pipewire", "gstreamer1.0-plugins-base", "xdg-desktop-portal", "libgbm1", "libxcb1", "tesseract-ocr", "tesseract-ocr-eng"]
+      }
+    },
     "windows": { "webviewInstallMode": { "type": "skip" } }
   }
 }

@@ -52,6 +52,9 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf \
             libxdo-dev pkg-config libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev \
             libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-pipewire gstreamer1.0-plugins-base \
+            pipewire wireplumber xdg-desktop-portal xdg-desktop-portal-wlr sway swaybg \
             tesseract-ocr tesseract-ocr-eng
       - run: npm ci
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
@@ -59,6 +62,9 @@ jobs:
       - name: Check the installed Vision or Tesseract provider
         if: runner.os != 'Windows'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml native_ocr -- --ignored
+      - name: Capture a synthetic Wayland display via the portal
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- bash tests/wayland.sh
       - run: npm run tauri build -- --bundles ${{ matrix.bundles }}
       - uses: actions/upload-artifact@v4
         with:

@@ -18,6 +18,15 @@ xcap = "0.10.2"
 arboard = "3"
 rfd = "0.15"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "screencast", "global_shortcuts"] }
+futures-util = "0.3"
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+gstreamer-video = "0.25"
+gtk = "0.19"
+tokio = { version = "1", features = ["macros", "sync", "time"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation_Collections", "Win32_System_WinRT"] }
 

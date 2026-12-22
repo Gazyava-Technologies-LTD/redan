@@ -10,6 +10,16 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use xcap::{Monitor, Window};
 
+#[cfg(target_os = "linux")]
+mod wayland;
+
+pub fn is_wayland() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v.eq_ignore_ascii_case("wayland"))
+            || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("WAYLAND_SOCKET").is_some())
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Area {
     x: i32,
@@ -26,6 +36,7 @@ struct Display {
 #[derive(Default)]
 pub struct Session {
     active: AtomicBool,
+    cancelled: AtomicBool,
     lifecycle: Mutex<()>,
     restore: AtomicBool,
     displays: Mutex<HashMap<String, Display>>,
@@ -51,17 +62,6 @@ fn screens() -> Result<Vec<Display>, Error> {
             windows: vec![],
             bounds,
         }]);
-    }
-    #[cfg(target_os = "linux")]
-    if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
-        || std::env::var("WAYLAND_DISPLAY")
-            .unwrap_or_default()
-            .to_lowercase()
-            .contains("wayland")
-    {
-        return Err(
-            "Use X11 for in-memory screen capture. On Wayland, paste or import an image.".into(),
-        );
     }
     let windows: Vec<_> = Window::all()
         .unwrap_or_default()
@@ -121,6 +121,49 @@ fn start(app: &AppHandle, mode: &str) -> Result<(), Error> {
     );
     editor.hide()?;
     std::thread::sleep(std::time::Duration::from_millis(135));
+    #[cfg(target_os = "linux")]
+    if is_wayland() && !(cfg!(debug_assertions) && option_env!("REDAN_TEST_DISPLAY") == Some("1")) {
+        let frame = tauri::async_runtime::block_on(wayland::grab(mode, &session.cancelled))?;
+        let Some(pixels) = frame.filter(|_| !session.cancelled.load(Ordering::Acquire)) else {
+            close(app, false);
+            return Ok(());
+        };
+        if mode != "region" {
+            deliver(app, pixels);
+            close(app, true);
+            return Ok(());
+        }
+        // Wayland chooses the output for a fullscreen window. Fit the frozen
+        // source inside it even if the shared monitor has a different aspect.
+        let bounds = Area {
+            x: 0,
+            y: 0,
+            width: pixels.width(),
+            height: pixels.height(),
+            id: None,
+        };
+        session.displays.lock().unwrap().insert(
+            "overlay-0".into(),
+            Display {
+                pixels,
+                bounds,
+                windows: Vec::new(),
+            },
+        );
+        WebviewWindowBuilder::new(
+            app,
+            "overlay-0",
+            WebviewUrl::App("index.html?mode=region&portal=1".into()),
+        )
+        .title("Redan Capture")
+        .visible(false)
+        .decorations(false)
+        .fullscreen(true)
+        .skip_taskbar(true)
+        .incognito(true)
+        .build()?;
+        return Ok(());
+    }
     for (index, display) in screens()?.into_iter().enumerate() {
         let label = format!("overlay-{index}");
         let b = display.bounds.clone();
@@ -159,6 +202,9 @@ pub fn cancel_if_active(app: &AppHandle) -> bool {
     if !app.state::<Session>().active.load(Ordering::Acquire) {
         return false;
     }
+    app.state::<Session>()
+        .cancelled
+        .store(true, Ordering::Release);
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || end(&handle));
     true
@@ -194,6 +240,7 @@ pub async fn capture(app: AppHandle, mode: String) -> Result<(), String> {
         if session.active.swap(true, Ordering::AcqRel) {
             return Ok(());
         }
+        session.cancelled.store(false, Ordering::Release);
         start(&app, &mode).map_err(|e| {
             close(&app, true);
             e.to_string()
@@ -312,6 +359,15 @@ fn crop_retina_with_negative_origin() {
     assert_eq!(crop.get_pixel(0, 0).0, [137, 20, 0, 255]);
     assert_eq!(crop.get_pixel(62, 44).0, [199, 64, 0, 255]);
 }
+fn deliver(app: &AppHandle, frame: RgbaImage) {
+    let state = app.state::<Session>();
+    let settings = app.state::<crate::Preferences>().0.lock().unwrap().clone();
+    *state.result.lock().unwrap() = Some(pack(&frame));
+    static SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    *state.scan.lock().unwrap() = Some((id, crate::recognize(frame, settings)));
+    let _ = app.emit_to("main", "captured", id);
+}
 #[tauri::command]
 pub async fn finish(
     app: AppHandle,
@@ -333,17 +389,7 @@ pub async fn finish(
         };
         if let Some(a) = area {
             match select(&display, a) {
-                Ok(frame) => {
-                    // Start OCR in parallel with WebView transfer. Only imports
-                    // and settings rescans need to send RGBA back over IPC.
-                    let settings = app.state::<crate::Preferences>().0.lock().unwrap().clone();
-                    *state.result.lock().unwrap() = Some(pack(&frame));
-                    static SEQUENCE: std::sync::atomic::AtomicU32 =
-                        std::sync::atomic::AtomicU32::new(1);
-                    let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-                    *state.scan.lock().unwrap() = Some((id, crate::recognize(frame, settings)));
-                    let _ = app.emit_to("main", "captured", id);
-                }
+                Ok(frame) => deliver(&app, frame),
                 Err(_) => {
                     let _ = app.emit_to("main", "action", "captureError");
                 }
