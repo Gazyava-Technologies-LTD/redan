@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="158" height="44" viewBox="0 0 158 44" role="img" aria-label="Linux .deb">
+  <rect x=".5" y=".5" width="157" height="43" rx="9" fill="#242537" stroke="#545774"/>
+  <path d="M37 12 46 17v10l-9 5-9-5V17zM28 17l9 5 9-5m-9 5v10m-4.5-17.5 9 5" fill="none" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/>
+  <text x="57" y="27.5" fill="#fff" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="bold">Linux .deb</text>
+</svg>

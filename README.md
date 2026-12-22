@@ -10,10 +10,12 @@
 <p align="center">
   <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_x64-setup.exe"><img src="docs/images/installer.svg" width="173" alt="Download the Windows installer"></a>
   <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan.exe"><img src="docs/images/portable.svg" width="144" alt="Download the portable EXE"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_amd64.deb"><img src="docs/images/linux.svg" width="144" alt="Download the Linux .deb for AMD64"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_aarch64.dmg"><img src="docs/images/macos.svg" width="144" alt="Download the macOS .dmg for Apple Silicon"></a>
 </p>
 
 <p align="center">
-  Windows x64 · <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/tag/v0.3.0">v0.3.0</a> · <a href="#build-from-source">Build from source</a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/tag/v0.3.0">v0.3.0</a> · <a href="#downloads">System requirements</a> · <a href="#nixos">NixOS</a> · <a href="#build-from-source">Build from source</a>
 </p>
 
 <picture>
@@ -83,15 +85,55 @@ Redan runs OCR locally and keeps the original image in memory for undo. It has n
 
 </details>
 
-## Platform requirements
+## Downloads
 
-The [Windows installer](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_x64-setup.exe) sets up Redan on your PC. The [portable EXE](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan.exe) runs directly. Both v0.3.0 builds are unsigned. For macOS and Linux, [build from source](#build-from-source).
+| Platform | Download | Requirements |
+| --- | --- | --- |
+| Windows x64 | [Installer](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_x64-setup.exe) or [portable EXE](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan.exe) | WebView2 and a Windows OCR language pack. Both builds are unsigned. |
+| Linux x86_64 | [Debian / Ubuntu .deb](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_amd64.deb) | Built on Ubuntu 24.04. Install Tesseract and English language data for OCR. |
+| macOS 12+ · Apple Silicon | [Disk image .dmg](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_aarch64.dmg) | Drag Redan into Applications and allow Screen Recording for capture. Uses Apple Vision. This build is not notarized. |
+| NixOS x86_64 | [Nix flake](#nixos) | Includes the Linux runtime dependencies and English OCR. |
 
-| Platform | Capture and OCR |
-| --- | --- |
-| Windows x64 | WebView2 must already be installed. The installer skips downloading it. Windows Media OCR needs a supported profile language and its OCR pack. |
-| macOS | Allow Screen Recording access. Apple Vision runs through a small Swift bridge compiled by Xcode. The deployment target is macOS 12. Use a current WebKit runtime. |
-| Linux | X11 session for capture. Install Tesseract and English data (`tesseract-ocr tesseract-ocr-eng` on Debian). Images go to its standard input as PGM. Wayland capture is disabled because the xcap portal path can use temporary files. Import or paste instead. Global shortcuts and tray support depend on the desktop. |
+**Linux capture requires an X11 session**, including on NixOS. On Wayland, paste or import an image. Redan disables Wayland screen capture because the portal can create temporary files. Global shortcuts and tray support depend on your desktop.
+
+### Debian and Ubuntu
+
+From the folder containing the downloaded package, run
+
+```sh
+sudo apt install ./Redan_0.3.0_amd64.deb tesseract-ocr tesseract-ocr-eng
+```
+
+### NixOS
+
+With the Nix CLI and flakes enabled, try Redan without installing it.
+
+```sh
+nix run github:Gazyava-Technologies-LTD/redan
+```
+
+To install Redan for your user, run `nix profile add github:Gazyava-Technologies-LTD/redan`. Launch it with `redan` or from your desktop menu.
+
+<details>
+<summary><strong>Add Redan to a NixOS configuration</strong></summary>
+
+Add the following input to your system flake.
+
+```nix
+inputs.redan.url = "github:Gazyava-Technologies-LTD/redan";
+```
+
+Include `redan` in your flake's `outputs` arguments. Add this module to the `modules` list in your `nixosSystem` configuration, then rebuild.
+
+```nix
+{
+  environment.systemPackages = [ redan.packages.x86_64-linux.default ];
+}
+```
+
+The [package definition](nix/package.nix) verifies the SHA-256 of the published AMD64 Debian package, patches its library paths for NixOS and includes Tesseract with English data. The flake lives on `main` and was added after the v0.3.0 tag.
+
+</details>
 
 ## Build from source
 
