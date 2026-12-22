@@ -26,4 +26,35 @@ pipewire &
 sleep 1
 wireplumber &
 sleep 2
-REDAN_HEADLESS_TEST=1 timeout 40 cargo test --locked --manifest-path src-tauri/Cargo.toml wayland_portal -- --ignored --nocapture
+if [[ $# == 0 ]]; then
+  "$XDPW" -l INFO &
+  sleep 2
+  REDAN_HEADLESS_TEST=1 timeout 40 cargo test --release --locked --manifest-path src-tauri/Cargo.toml wayland_portal -- --ignored --nocapture
+else
+  # Only use the synthetic sample on our private compositor. No Xwayland,
+  # desktop clipboard manager or user screenshots are involved.
+  export GDK_BACKEND=wayland
+  export SWAYSOCK=$(find "$XDG_RUNTIME_DIR" -type s -name 'sway-ipc*' -print -quit)
+  test -S "$SWAYSOCK"
+  "$1" &
+  editor=$!
+  for i in {1..100}; do
+    kill -0 "$editor"
+    if swaymsg -t get_tree -r | grep -Eq '"name" *: *"Redan"'; then break; fi
+    sleep .2
+  done
+  swaymsg -t get_tree -r | grep -E '"name" *: *"Redan"' >/dev/null
+  sleep 3
+  wtype -M ctrl -k c -m ctrl
+  for i in {1..40}; do
+    if wl-paste --list-types 2>/dev/null | grep -qx 'image/png'; then break; fi
+    sleep .25
+  done
+  timeout 8 wl-paste --no-newline --type image/png | python3 -c '
+import sys,struct
+png=sys.stdin.buffer.read()
+assert png[:8] == b"\x89PNG\r\n\x1a\n"
+assert struct.unpack(">II",png[16:24]) == (1200,764)
+print("Copied the full-resolution Redan sample over Wayland")'
+  kill "$editor"
+fi

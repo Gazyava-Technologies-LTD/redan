@@ -1,27 +1,14 @@
-//! One-shot image-in, image-out operation. No clipboard listener or disk staging.
 use crate::{
     detector::{Detector, Settings},
     ocr::{Local, OcrProvider},
-    output::ClipboardOwner,
-    Preferences,
 };
 use arboard::{Clipboard, ImageData};
 use image::{Rgba, RgbaImage};
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-
+use std::sync::Mutex;
+static OWNER: Mutex<Option<Clipboard>> = Mutex::new(None);
 trait Images {
     fn read(&mut self) -> Result<RgbaImage, &'static str>;
     fn replace(&mut self, frame: RgbaImage) -> Result<(), &'static str>;
-}
-#[cfg(target_os = "linux")]
-impl Images for crate::wayland_clipboard::Selection<'_> {
-    fn read(&mut self) -> Result<RgbaImage, &'static str> {
-        crate::wayland_clipboard::Selection::read(self)
-    }
-    fn replace(&mut self, frame: RgbaImage) -> Result<(), &'static str> {
-        self.write(frame)
-    }
 }
 impl Images for Clipboard {
     fn read(&mut self) -> Result<RgbaImage, &'static str> {
@@ -47,7 +34,7 @@ impl Images for Clipboard {
 }
 
 fn apply(
-    clipboard: &mut impl Images,
+    clipboard: &mut (impl Images + ?Sized),
     ocr: &impl OcrProvider,
     settings: &Settings,
 ) -> Result<usize, &'static str> {
@@ -81,69 +68,64 @@ fn apply(
     }
     Ok(count)
 }
-static BUSY: AtomicBool = AtomicBool::new(false);
-fn run(app: &AppHandle) -> Result<usize, &'static str> {
-    let settings = app.state::<Preferences>().0.lock().unwrap().clone();
+
+fn with_clipboard<T>(
+    f: impl FnOnce(&mut dyn Images) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
     #[cfg(target_os = "linux")]
     if crate::capture::is_wayland() {
-        return apply(
-            &mut crate::wayland_clipboard::Selection(app),
-            &Local,
-            &settings,
-        );
+        return f(&mut Wayland);
     }
-    let owner = app.state::<ClipboardOwner>();
-    let mut slot = owner.0.lock().unwrap();
-    if slot.is_none() {
-        *slot = Some(Clipboard::new().map_err(|_| "failed")?)
+    let mut owner = OWNER.lock().unwrap();
+    if owner.is_none() {
+        *owner = Some(Clipboard::new().map_err(|_| "failed")?)
     }
-    apply(slot.as_mut().unwrap(), &Local, &settings)
+    f(owner.as_mut().unwrap())
 }
-
-pub fn start(app: AppHandle) {
-    if BUSY.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let code = match run(&app) {
-            Ok(count) => count.to_string(),
-            Err(code) => code.to_owned(),
-        };
-        BUSY.store(false, Ordering::Release);
-        if app
-            .get_webview_window("main")
-            .is_some_and(|w| w.is_focused().unwrap_or(false))
-        {
-            let _ = app.emit_to("main", "sanitize-result", code);
-            return;
+#[cfg(target_os = "linux")]
+struct Wayland;
+#[cfg(target_os = "linux")]
+impl Images for Wayland {
+    fn read(&mut self) -> Result<RgbaImage, &'static str> {
+        let p = std::process::Command::new("wl-paste")
+            .args(["--no-newline", "--type", "image/png"])
+            .output()
+            .map_err(|_| "wl")?;
+        if !p.status.success() {
+            return Err("empty");
         }
-        // Only a status code or mask count leaves the native command.
-        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let url = WebviewUrl::App(format!("index.html?notice={code}").into());
-        if let Ok(notice) = WebviewWindowBuilder::new(&app, format!("notice-{id}"), url)
-            .title("Redan Clipboard")
-            .decorations(false)
-            .resizable(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .focusable(false)
-            .focused(false)
-            .incognito(true)
-            .inner_size(410., 56.)
-            .center()
-            .build()
-        {
-            std::thread::sleep(std::time::Duration::from_secs(3));
-            let _ = notice.destroy();
+        crate::output::decode(&p.stdout).map_err(|_| "empty")
+    }
+    fn replace(&mut self, frame: RgbaImage) -> Result<(), &'static str> {
+        use std::process::{Command, Stdio};
+        // wl-copy spools stdin. Constrain its staging directory to Linux shared memory.
+        if !std::path::Path::new("/dev/shm").is_dir() {
+            return Err("wl");
         }
-    });
+        let mut p = Command::new("wl-copy")
+            .env("TMPDIR", "/dev/shm")
+            .args(["--type", "image/png"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "wl")?;
+        let written = crate::output::encode(p.stdin.take().unwrap(), &frame);
+        if !p.wait().is_ok_and(|s| s.success()) || written.is_err() {
+            return Err("failed");
+        }
+        Ok(())
+    }
 }
-#[tauri::command]
-pub fn sanitize(app: AppHandle) {
-    start(app)
+pub fn paste() -> Result<RgbaImage, &'static str> {
+    with_clipboard(|c| c.read())
 }
-
+pub fn copy(im: RgbaImage) -> Result<(), &'static str> {
+    with_clipboard(|c| c.replace(im))
+}
+pub fn sanitize(s: &Settings) -> Result<usize, &'static str> {
+    with_clipboard(|c| apply(c, &Local, s))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

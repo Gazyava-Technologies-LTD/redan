@@ -1,0 +1,751 @@
+use super::*;
+pub(super) const THEMES: [&str; 6] = [
+    "Carbon",
+    "Graphite",
+    "Gruvbox",
+    "Catppuccin",
+    "Nord",
+    "Light",
+];
+#[derive(Clone, Copy)]
+struct Palette {
+    base: u32,
+    panel: u32,
+    line: u32,
+    fg: u32,
+    muted: u32,
+    accent: u32,
+    blue: u32,
+}
+fn palette(theme: &str) -> Palette {
+    let [base, panel, line, fg, muted, accent, blue] = match theme {
+        "Gruvbox" => [
+            0x1d2021, 0x282828, 0x504945, 0xebdbb2, 0xbdae93, 0xfe8019, 0x83a598,
+        ],
+        "Catppuccin" => [
+            0x181825, 0x1e1e2e, 0x45475a, 0xcdd6f4, 0xa6adc8, 0xf5c2e7, 0x89b4fa,
+        ],
+        "Nord" => [
+            0x242933, 0x2e3440, 0x434c5e, 0xeceff4, 0xb8c6d9, 0xebcb8b, 0x88c0d0,
+        ],
+        "Graphite" => [
+            0x111113, 0x202023, 0x37373e, 0xe9eaef, 0xb4b4bd, 0x93c4ff, 0xbcb4ff,
+        ],
+        "Light" => [
+            0xeff1f4, 0xffffff, 0xcfd4db, 0x252932, 0x505967, 0xbc4826, 0x2051a1,
+        ],
+        _ => [
+            0x121417, 0x191c20, 0x30353c, 0xe0e7ee, 0xabb6c3, 0xf8997b, 0x9cc5fb,
+        ],
+    };
+    Palette {
+        base,
+        panel,
+        line,
+        fg,
+        muted,
+        accent,
+        blue,
+    }
+}
+fn row() -> Div {
+    div().flex().items_center().flex_none().gap(px(3.))
+}
+fn col() -> Div {
+    div().flex().flex_col()
+}
+fn space() -> Div {
+    div().flex_1()
+}
+fn icon(name: &'static str) -> Svg {
+    svg().path(name).size(px(14.)).flex_none()
+}
+fn mono() -> Div {
+    div().font_family(if cfg!(windows) {
+        "Consolas"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "monospace"
+    })
+}
+fn separator(p: Palette) -> Div {
+    div().bg(rgb(p.line)).h(px(16.)).w(px(1.)).mx(px(5.))
+}
+impl Editor {
+    fn button(
+        &self,
+        id: &str,
+        sym: &'static str,
+        label: &str,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = palette(&self.cfg.theme);
+        let cmd = id.to_owned();
+        let hint = match id {
+            "eye" => "Toggle mask",
+            "+" => "Zoom in",
+            "-" => "Zoom out",
+            "Actual" => "Actual pixels",
+            "Theme" => "Cycle theme",
+            "Inspector" => "Toggle redactions",
+            "Fit" => "Fit to window",
+            "Ink" => "Change annotation color",
+            _ if id.starts_with("eye:") => "Toggle mask",
+            _ if id.starts_with("focus:") => "Inspect mask",
+            _ => id,
+        }
+        .to_owned();
+        let ink = if id == "Ink" {
+            u32::from_str_radix(self.cfg.stroke.trim_start_matches('#'), 16).unwrap_or(p.accent)
+        } else if on {
+            p.accent
+        } else if label.is_empty() {
+            p.muted
+        } else {
+            p.fg
+        };
+        row()
+            .id(SharedString::from(cmd.clone()))
+            .justify_center()
+            .h(px(25.))
+            .gap(px(6.))
+            .rounded(px(3.))
+            .px(px(if label.is_empty() { 7. } else { 8. }))
+            .cursor_pointer()
+            .text_color(rgb(ink))
+            .when(on, |b| {
+                b.bg(rgb(p.base)).border_1().border_color(rgb(p.accent))
+            })
+            .hover(move |b| b.bg(rgb(p.line)))
+            .when(!sym.is_empty(), |b| b.child(icon(sym).text_color(rgb(ink))))
+            .when(!label.is_empty(), |b| b.child(label.to_owned()))
+            .on_hover(cx.listener(move |this, over, _, cx| {
+                this.hover = if *over { hint.clone() } else { String::new() };
+                cx.notify()
+            }))
+            .on_click(cx.listener(move |this, _, w, cx| this.command(&cmd, w, cx)))
+    }
+    fn inspector(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let e = self.edits();
+        let s = &self.cfg;
+        let section = || {
+            col()
+                .p(px(12.))
+                .gap(px(8.))
+                .border_t_1()
+                .border_color(rgb(p.line))
+                .flex_none()
+        };
+        let mut list = col().gap(px(2.)).flex_none();
+        let mut n = 0;
+        let mut count = 0;
+        for (i, m) in e.masks.iter().enumerate().filter(|(i, _)| e.visible(*i, s)) {
+            n += 1;
+            count += usize::from(m.enabled);
+            list = list.child(
+                row()
+                    .child(mono().text_color(rgb(p.muted)).child(format!("{n:02}")))
+                    .child(
+                        self.button(
+                            &format!("focus:{i}"),
+                            "",
+                            m.kind,
+                            self.active == Some(i),
+                            cx,
+                        )
+                        .text_size(px(11.))
+                        .when(!m.enabled, |b| b.line_through()),
+                    )
+                    .child(space())
+                    .child(self.button(
+                        &format!("eye:{i}"),
+                        if m.enabled { "EyeOff" } else { "Eye" },
+                        "",
+                        !m.enabled,
+                        cx,
+                    )),
+            );
+        }
+        let mut panel = col()
+            .w(px(226.))
+            .h_full()
+            .flex_none()
+            .bg(rgb(p.panel))
+            .border_l_1()
+            .border_color(rgb(p.line))
+            .child(
+                row()
+                    .h(px(32.))
+                    .px(px(12.))
+                    .child("Redactions")
+                    .child(space())
+                    .child(icon("ShieldCheck").text_color(rgb(p.muted))),
+            );
+        let mut content = col()
+            .id("scroll-review")
+            .overflow_y_scroll()
+            .flex_1()
+            .child(
+                section()
+                    .child(
+                        row()
+                            .gap(px(9.))
+                            .child(
+                                mono()
+                                    .text_size(px(24.))
+                                    .line_height(px(30.))
+                                    .child(format!("{count:02}")),
+                            )
+                            .child(icon("MoveUpRight").text_color(rgb(p.accent)))
+                            .child(if count == 1 {
+                                "area masked"
+                            } else {
+                                "areas masked"
+                            }),
+                    )
+                    .child(list),
+            )
+            .child(
+                section()
+                    .child(row().child("Strict mode").child(space()).child(self.button(
+                        "Strict",
+                        "",
+                        if s.strict { "On" } else { "Off" },
+                        s.strict,
+                        cx,
+                    )))
+                    .child("Mask style")
+                    .child(
+                        row()
+                            .bg(rgb(p.base))
+                            .rounded(px(3.))
+                            .justify_between()
+                            .children(
+                                ["Blackout", "Pill", "Mosaic"]
+                                    .map(|v| self.button(v, "", v, s.style == v, cx)),
+                            ),
+                    )
+                    .when(s.style == "Pill", |c| {
+                        c.child(self.button("Labels", "Check", "Show labels", s.labels, cx))
+                    }),
+            );
+        let mut frame = section().child(row().child("Frame").child(space()).child(self.button(
+            "Frame",
+            "",
+            if s.frame { "On" } else { "Off" },
+            s.frame,
+            cx,
+        )));
+        if s.frame {
+            let (name, color, _) = pixels::BACKS[s.bg as usize % 15];
+            frame = frame.child(
+                row()
+                    .child("Background")
+                    .child(space())
+                    .child(div().size(px(12.)).rounded(px(2.)).bg(rgb(color)))
+                    .child(self.button("Background", "", name, false, cx)),
+            );
+            for (t, v) in [("Pad", s.pad), ("Corners", s.radius), ("Shadow", s.shadow)] {
+                frame = frame.child(
+                    row()
+                        .child(t)
+                        .child(space())
+                        .child(self.button(&format!("{t}-"), "Minus", "", false, cx))
+                        .child(mono().w(px(30.)).text_center().child(v.to_string()))
+                        .child(self.button(&format!("{t}+"), "Plus", "", false, cx)),
+                );
+            }
+        }
+        content = content.child(frame);
+        panel = panel.child(content);
+        panel
+    }
+    fn settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = &self.draft;
+        let mut c = col()
+            .gap(px(12.))
+            .p(px(18.))
+            .bg(rgb(p.panel))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(5.))
+            .w(px(512.))
+            .max_h(relative(0.94))
+            .id("settings-pane")
+            .overflow_y_scroll()
+            .child(
+                row()
+                    .child(mono().text_size(px(16.)).child("Settings"))
+                    .child(space())
+                    .child(self.button("Cancel", "X", "", false, cx)),
+            )
+            .child(
+                row()
+                    .child("Screenshot folder")
+                    .child(space())
+                    .child(self.button("Folder", "FolderOpen", "Choose", false, cx))
+                    .child(self.button(
+                        "Ask each time",
+                        "",
+                        "Ask each time",
+                        s.folder.is_empty(),
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_color(rgb(p.muted))
+                    .child(if s.folder.is_empty() {
+                        "Show the save dialog".to_owned()
+                    } else {
+                        s.folder.clone()
+                    }),
+            )
+            .child(
+                row()
+                    .child(self.button(
+                        "Global capture",
+                        "Scan",
+                        "Global capture",
+                        s.shortcut_enabled,
+                        cx,
+                    ))
+                    .child(self.button(
+                        "Global sanitize",
+                        "Zap",
+                        "Global sanitize",
+                        s.sanitize_enabled,
+                        cx,
+                    )),
+            );
+        for (t, val) in [
+            ("Capture shortcut", &s.shortcut),
+            ("Clipboard shortcut", &s.sanitize_shortcut),
+            ("Private terms", &s.literals),
+            ("Regex patterns", &s.patterns),
+        ] {
+            let editing = self.field == t;
+            c = c.child(
+                row().child(t).child(space()).child(
+                    self.button(
+                        t,
+                        "",
+                        &format!(
+                            "{}{}",
+                            val.replace('\n', "   "),
+                            if editing {
+                                "|"
+                            } else if val.is_empty() {
+                                "Add…"
+                            } else {
+                                ""
+                            }
+                        ),
+                        editing,
+                        cx,
+                    )
+                    .bg(rgb(p.base))
+                    .w(px(308.))
+                    .overflow_hidden()
+                    .justify_end()
+                    .whitespace_nowrap(),
+                ),
+            );
+        }
+        c.child(
+            div()
+                .text_color(rgb(p.muted))
+                .child("One term or pattern per line. Use Ctrl or Cmd + A to clear a field."),
+        )
+        .child(
+            row().children(
+                [
+                    ("Email", s.email),
+                    ("IPv4", s.ipv4),
+                    ("IPv6", s.ipv6),
+                    ("Cards", s.cards),
+                    ("Paths", s.paths),
+                    ("IDs", s.identifiers),
+                ]
+                .map(|(t, b)| self.button(t, if b { "Check" } else { "" }, t, b, cx)),
+            ),
+        )
+        .child(
+            row()
+                .child("Mask bleed")
+                .child(space())
+                .child(self.button("Less bleed", "Minus", "", false, cx))
+                .child(format!("{} px", s.bleed))
+                .child(self.button("More bleed", "Plus", "", false, cx)),
+        )
+        .child(
+            row()
+                .child(self.button("Quit", "", "Quit Redan", false, cx))
+                .child(space())
+                .child(self.button("Save settings", "Check", "Save settings", true, cx)),
+        )
+    }
+}
+
+impl Render for Editor {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = palette(&self.cfg.theme);
+        let size = w.viewport_size();
+        let width = f32::from(size.width);
+        let side = self.side && width >= 790.;
+        let aw = width - if side { 226. } else { 0. };
+        let ah = f32::from(size.height) - 144.;
+        let pad = pixels::padding(&self.cfg);
+        let r = self.edits().crop;
+        let (iw, ih) = (r.w + 2 * pad, r.h + 2 * pad);
+        let d = w.scale_factor();
+        let z = if self.zoom == 0. {
+            ((aw - 36.) / iw as f32)
+                .min((ah - 36.) / ih as f32)
+                .min(1. / d)
+                .max(0.001)
+        } else {
+            self.zoom
+        };
+        self.zoom_scale = z;
+        let (sw, sh) = (iw as f32 * z, ih as f32 * z);
+        let left = (((aw - sw) * 0.5 + self.pan.0) * d).round() / d;
+        let top = (((ah - sh) * 0.5 + self.pan.1) * d).round() / d;
+        let v = View {
+            x: left + (pad - r.x) as f32 * z,
+            y: 60. + top + (pad - r.y) as f32 * z,
+            z,
+        };
+        let bar = || {
+            row()
+                .bg(rgb(p.panel))
+                .px(px(7.))
+                .border_b_1()
+                .border_color(rgb(p.line))
+        };
+        let logo = || icon("RectangleHorizontal").text_color(rgb(p.accent));
+        let mut title = bar()
+            .h(px(28.))
+            .when(cfg!(target_os = "macos"), |b| b.pl(px(82.)))
+            .child(
+                row()
+                    .flex_1()
+                    .gap(px(8.))
+                    .h_full()
+                    .child(logo())
+                    .child(mono().child("Redan"))
+                    .child(mono().text_color(rgb(p.muted)).child("/ editor"))
+                    .on_mouse_down(MouseButton::Left, |ev, w, _| {
+                        if ev.click_count == 2 {
+                            w.zoom_window()
+                        } else {
+                            w.start_window_move()
+                        }
+                    }),
+            );
+        for (id, ic) in [
+            ("Settings", "Settings"),
+            ("Theme", "SunMoon"),
+            ("Inspector", "PanelRight"),
+            ("Minimize", "Minus"),
+            ("Maximize", "Square"),
+            ("Close", "X"),
+        ] {
+            if cfg!(target_os = "macos") && id == "Minimize" {
+                break;
+            }
+            title = title.child(self.button(id, ic, "", false, cx));
+        }
+        let mut tools = bar()
+            .h(px(32.))
+            .child(self.button("Undo", "Undo2", "", false, cx))
+            .child(self.button("Redo", "Redo2", "", false, cx))
+            .child(separator(p));
+        for (id, ic) in [
+            ("Select", "MousePointer2"),
+            ("Pan", "Hand"),
+            ("Crop", "Crop"),
+            ("Redact", "RectangleHorizontal"),
+            ("Arrow", "MoveUpRight"),
+            ("Box", "Square"),
+        ] {
+            tools = tools.child(self.button(id, ic, "", self.tool == id, cx));
+        }
+        if self.tool == "Crop" {
+            tools = tools
+                .child(self.button("Apply", "Check", "", false, cx))
+                .child(self.button("Cancel", "X", "", false, cx))
+        }
+        if self.tool == "Box" || self.tool == "Arrow" {
+            tools = tools.child(self.button("Ink", "Pencil", "", false, cx));
+        }
+        tools = tools.child(space());
+        for (id, ic) in [
+            ("Open", "FolderOpen"),
+            ("Paste", "Clipboard"),
+            ("Save", "Download"),
+        ] {
+            tools = tools.child(self.button(id, ic, if aw > 610. { id } else { "" }, false, cx));
+        }
+        let mut canvas = div()
+            .relative()
+            .w(px(aw))
+            .h(px(ah))
+            .overflow_hidden()
+            .bg(rgb(p.base));
+        if !self.busy {
+            canvas = canvas
+                .child(
+                    img(self.preview.clone())
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(sw))
+                        .h(px(sh)),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                        this.down(e.position, v);
+                        cx.notify()
+                    }),
+                )
+                .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                    this.change_zoom(if e.delta.pixel_delta(px(20.)).y > px(0.) {
+                        1.1
+                    } else {
+                        1. / 1.1
+                    });
+                    cx.notify()
+                }));
+            if let Some(rect) = self
+                .pending
+                .or_else(|| self.active.map(|i| self.edits().masks[i].r.clip(r)))
+            {
+                let x = v.x + rect.x as f32 * z;
+                let y = v.y - 60. + rect.y as f32 * z;
+                let (a, b) = (rect.w as f32 * z, rect.h as f32 * z);
+                canvas = canvas.child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(a))
+                        .h(px(b))
+                        .border_1()
+                        .border_color(rgb(p.accent)),
+                );
+                for (dx, dy) in [(0., 0.), (a, 0.), (a, b), (0., b)] {
+                    canvas = canvas.child(
+                        div()
+                            .absolute()
+                            .left(px(x + dx - 3.))
+                            .top(px(y + dy - 3.))
+                            .size(px(6.))
+                            .bg(rgb(p.accent)),
+                    )
+                }
+            }
+        } else {
+            canvas = canvas
+                .flex()
+                .items_center()
+                .justify_center()
+                .child("Scanning locally…")
+        }
+        let status = bar()
+            .h(px(24.))
+            .border_t_1()
+            .pl(px(12.))
+            .gap(px(7.))
+            .child(icon("Lock").size(px(12.)).text_color(rgb(p.muted)))
+            .child(
+                div()
+                    .truncate()
+                    .when(self.error, |b| b.text_color(rgb(p.accent)))
+                    .child(if !self.hover.is_empty() && !self.error {
+                        self.hover.clone()
+                    } else {
+                        self.note.clone()
+                    }),
+            )
+            .child(space())
+            .child(
+                mono()
+                    .text_color(rgb(p.muted))
+                    .child(format!("{iw} × {ih} px")),
+            )
+            .child(separator(p))
+            .child(self.button("-", "Minus", "", false, cx))
+            .child(self.button("Actual", "", &format!("{:.0}%", z * d * 100.), false, cx))
+            .child(self.button("+", "Plus", "", false, cx))
+            .child(self.button("Fit", "Maximize", "", false, cx));
+        let footer = row()
+            .h(px(60.))
+            .px(px(14.))
+            .gap(px(10.))
+            .child(
+                row()
+                    .justify_center()
+                    .size(px(37.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .bg(rgb(p.panel))
+                    .child(icon("ScanLine").size(px(22.)).text_color(rgb(p.accent))),
+            )
+            .child(
+                col()
+                    .gap(px(2.))
+                    .child(
+                        mono()
+                            .text_size(px(14.))
+                            .child(format!("Redan · {}", self.cfg.theme)),
+                    )
+                    .child(div().text_color(rgb(p.muted)).child(if self.demo {
+                        "Sample image"
+                    } else {
+                        "Screenshot"
+                    })),
+            )
+            .child(space())
+            .child(
+                self.button("Capture", "Scan", "Capture", false, cx)
+                    .child(icon("ChevronDown").text_color(rgb(p.muted)))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .h(px(32.))
+                    .px(px(12.)),
+            )
+            .child(
+                self.button("Copy", "Copy", "Copy image", false, cx)
+                    .text_size(px(14.))
+                    .bg(rgba((p.blue << 8) | 29))
+                    .border_1()
+                    .border_color(rgba((p.blue << 8) | 96))
+                    .h(px(32.))
+                    .px(px(12.))
+                    .child(
+                        mono()
+                            .px(px(4.))
+                            .rounded(px(2.))
+                            .border_1()
+                            .border_color(rgba((p.blue << 8) | 96))
+                            .text_size(px(11.))
+                            .child(if cfg!(target_os = "macos") {
+                                "⌘ C"
+                            } else {
+                                "Ctrl C"
+                            }),
+                    ),
+            );
+        let mut root = col()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .size_full()
+            .relative()
+            .bg(rgb(p.base))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .text_color(rgb(p.fg))
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if this.drag.is_some() {
+                    this.motion(e.position, v);
+                    cx.notify()
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                    if this.drag.is_some() {
+                        this.up(e.position, v, cx);
+                        cx.notify()
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                if let Some(path) = paths.paths().first() {
+                    this.file(path.clone());
+                    cx.notify()
+                }
+            }))
+            .child(title)
+            .child(
+                row()
+                    .gap(px(0.))
+                    .h(px(ah + 32.))
+                    .child(col().w(px(aw)).child(tools).child(canvas))
+                    .when(side, |b| b.child(self.inspector(p, cx))),
+            )
+            .child(status)
+            .child(footer);
+        if !self.panel.is_empty() {
+            let mut shade = div()
+                .absolute()
+                .inset_0()
+                .bg(rgba(0x00000072))
+                .flex()
+                .items_center()
+                .justify_center()
+                .occlude();
+            if self.panel == "Settings" {
+                shade = shade.child(self.settings(p, cx)).child(
+                    div()
+                        .absolute()
+                        .bottom(px(2.))
+                        .bg(rgb(p.panel))
+                        .child(self.note.clone()),
+                )
+            } else {
+                shade = shade
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.panel.clear();
+                            cx.notify()
+                        }),
+                    )
+                    .child(
+                        col()
+                            .absolute()
+                            .bottom(px(54.))
+                            .right(px(174.))
+                            .gap(px(4.))
+                            .bg(rgb(p.panel))
+                            .p(px(6.))
+                            .border_1()
+                            .border_color(rgb(p.line))
+                            .rounded(px(4.))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .children(
+                                [
+                                    ("Region", "Scan"),
+                                    ("Window", "AppWindow"),
+                                    ("Screen", "Monitor"),
+                                    ("Sanitize", "Zap"),
+                                ]
+                                .map(|(id, ic)| {
+                                    self.button(
+                                        id,
+                                        ic,
+                                        if id == "Sanitize" {
+                                            "Sanitize clipboard"
+                                        } else {
+                                            id
+                                        },
+                                        false,
+                                        cx,
+                                    )
+                                    .justify_start()
+                                }),
+                            ),
+                    )
+            }
+            root = root.child(shade);
+        }
+        root
+    }
+}

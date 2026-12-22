@@ -158,7 +158,8 @@ mod tests {
     #[ignore = "requires the isolated CI compositor"]
     fn wayland_portal() {
         assert_eq!(std::env::var("REDAN_HEADLESS_TEST").as_deref(), Ok("1"));
-        let frame = tauri::async_runtime::block_on(grab("screen", &AtomicBool::new(false)))
+        let frame = crate::runtime()
+            .block_on(grab("screen", &AtomicBool::new(false)))
             .unwrap()
             .unwrap();
         assert_eq!(frame.dimensions(), (1280, 720));

@@ -16,7 +16,7 @@ pub struct Word {
 }
 pub type OcrLine = Vec<Word>;
 
-#[derive(Deserialize, Serialize, Clone)]
+#[derive(Deserialize, Serialize, Clone, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub email: bool,
@@ -60,7 +60,7 @@ impl Default for Settings {
             shortcut: "CommandOrControl+Shift+S".into(),
             style: "Blackout".into(),
             folder: String::new(),
-            theme: "Light".into(),
+            theme: "Carbon".into(),
             shortcut_enabled: true,
             sanitize_shortcut: "CommandOrControl+Alt+Shift+V".into(),
             sanitize_enabled: true,

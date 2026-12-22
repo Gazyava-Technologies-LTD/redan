@@ -2,7 +2,7 @@ name: Nix
 on:
   push:
     branches: [main]
-    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml", "src-tauri/**", "src/**", "package*.json"]
+    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml", "src-tauri/**", "package*.json"]
   pull_request:
     paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml", "src-tauri/**", "src/**", "package*.json"]
   workflow_dispatch:
@@ -24,7 +24,7 @@ jobs:
       - name: Launch the packaged editor on a virtual X11 display
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool dbus-x11
+          sudo apt-get install -y xvfb xauth xdotool dbus-x11 mesa-vulkan-drivers
           dbus-run-session -- xvfb-run -a bash -eu -c '
             export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
             ./result/bin/redan &

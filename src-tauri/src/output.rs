@@ -1,82 +1,37 @@
-use crate::Preferences;
-use arboard::{Clipboard, ImageData};
-use std::{borrow::Cow, path::PathBuf, sync::Mutex};
-use tauri::ipc::{InvokeBody, Request};
-#[derive(Default)]
-pub struct ClipboardOwner(pub(crate) Mutex<Option<Clipboard>>);
-
-pub fn raw<'a>(request: &'a Request<'_>) -> Result<&'a [u8], String> {
-    if let InvokeBody::Raw(bytes) = request.body() {
-        Ok(bytes)
-    } else {
-        Err("Expected binary pixels".into())
+use std::path::PathBuf;
+pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|_| "Unreadable image")?;
+    if !matches!(
+        reader.format(),
+        Some(image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP)
+    ) {
+        return Err("Choose a PNG, JPEG or WebP image".into());
     }
-}
-fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
-    image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-        .map(|i| i.into_rgba8())
-        .map_err(|_| "Invalid PNG".into())
-}
-#[tauri::command]
-pub async fn copy_png(
-    app: tauri::AppHandle,
-    request: Request<'_>,
-    state: tauri::State<'_, ClipboardOwner>,
-) -> Result<(), String> {
-    let pixels = decode(raw(&request)?)?;
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
-    #[cfg(target_os = "linux")]
-    if crate::capture::is_wayland() {
-        return tauri::async_runtime::spawn_blocking(move || {
-            crate::wayland_clipboard::Selection(&app).write(pixels)
-        })
-        .await
-        .map_err(|_| "Clipboard unavailable")?
-        .map_err(|_| "Could not copy image".into());
+    let (w, h) = reader.into_dimensions().map_err(|_| "Unreadable image")?;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 50_000_000 {
+        return Err("Image exceeds 50 megapixels".into());
     }
-    let mut owner = state.0.lock().unwrap();
-    if owner.is_none() {
-        *owner = Some(Clipboard::new().map_err(|_| "Clipboard unavailable")?)
-    }
-    owner
-        .as_mut()
-        .unwrap()
-        .set_image(ImageData {
-            width: pixels.width() as usize,
-            height: pixels.height() as usize,
-            bytes: Cow::Owned(pixels.into_raw()),
-        })
-        .map_err(|_| "Could not copy image".into())
+    image::load_from_memory(bytes)
+        .map(|p| p.into_rgba8())
+        .map_err(|_| "Unreadable image".into())
 }
-#[tauri::command]
-pub async fn choose_folder() -> Result<Option<String>, String> {
-    Ok(rfd::AsyncFileDialog::new()
-        .pick_folder()
-        .await
-        .map(|f| f.path().to_string_lossy().into_owned()))
-}
-#[tauri::command]
-pub async fn save_png(
-    request: Request<'_>,
-    state: tauri::State<'_, Preferences>,
-) -> Result<bool, String> {
-    let folder = state.0.lock().unwrap().folder.clone();
+pub fn save(pixels: image::RgbaImage, folder: String) -> Result<bool, String> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
     let name = format!("Redan-{stamp}.png");
     let path = if folder.is_empty() {
-        let Some(file) = rfd::AsyncFileDialog::new()
+        let Some(file) = rfd::FileDialog::new()
             .set_file_name(name)
             .add_filter("PNG", &["png"])
             .save_file()
-            .await
         else {
             return Ok(false);
         };
-        let path = file.path().to_path_buf();
+        let path = file;
         if !path
             .extension()
             .is_some_and(|x| x.eq_ignore_ascii_case("png"))
@@ -87,7 +42,7 @@ pub async fn save_png(
     } else {
         PathBuf::from(&folder).join(name)
     };
-    let pixels = decode(raw(&request)?)?;
+
     // Re-encode plain pixels. No text chunks, source file metadata or editor layers.
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -99,7 +54,7 @@ pub async fn save_png(
     encode(file, &pixels)?;
     Ok(true)
 }
-fn encode(writer: impl std::io::Write, pixels: &image::RgbaImage) -> Result<(), String> {
+pub fn encode(writer: impl std::io::Write, pixels: &image::RgbaImage) -> Result<(), String> {
     use image::ImageEncoder;
     image::codecs::png::PngEncoder::new(writer)
         .write_image(

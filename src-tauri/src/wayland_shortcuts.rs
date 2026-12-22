@@ -1,9 +1,9 @@
 //! The compositor owns global bindings. The saved combinations are suggestions.
-use crate::{capture, sanitize, Settings, Shortcut};
+use crate::{Bus, Event, Settings, Shortcut};
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager};
+
 use tokio::sync::oneshot;
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ fn trigger(key: &str) -> Option<String> {
     Some(result)
 }
 
-pub fn update(app: &AppHandle, settings: &Settings) {
+pub fn update(slot: &Bindings, app: &Bus, settings: &Settings) {
     let mut bindings = Vec::new();
     for (enabled, id, label, key) in [
         (
@@ -60,7 +60,7 @@ pub fn update(app: &AppHandle, settings: &Settings) {
             bindings.push(NewShortcut::new(id, label).preferred_trigger(trigger(key).as_deref()));
         }
     }
-    let slot = app.state::<Bindings>();
+
     let mut previous = slot.0.lock().unwrap();
     // Dropping the previous sender closes that portal session.
     previous.take();
@@ -70,15 +70,17 @@ pub fn update(app: &AppHandle, settings: &Settings) {
     let (tx, rx) = oneshot::channel();
     *previous = Some(tx);
     let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
+    crate::runtime().spawn(async move {
         if !listen(&handle, bindings, rx).await.unwrap_or(false) {
-            let _ = handle.emit_to("main", "shortcut-unavailable", ());
+            let _ = handle.try_send(Event::Note(
+                "Desktop shortcuts unavailable · Use Capture".into(),
+            ));
         }
     });
 }
 
 async fn listen(
-    app: &AppHandle,
+    app: &Bus,
     bindings: Vec<NewShortcut>,
     stop: oneshot::Receiver<()>,
 ) -> ashpd::Result<bool> {
@@ -100,8 +102,8 @@ async fn listen(
                 event=events.next()=> match event {
                     None=>return Ok(false),
                     Some(event)=>match event.shortcut_id(){
-                        "capture" if !capture::cancel_if_active(app)=>crate::action(app,"region"),
-                        "sanitize"=>sanitize::start(app.clone()),
+                        "capture"=>{let _=app.try_send(Event::Capture("region"));},
+                        "sanitize"=>{let _=app.try_send(Event::Sanitize);},
                         _=>{}
                     }
                 }

@@ -1,12 +1,15 @@
 {
   lib,
   rustPlatform,
-  importNpmLock,
-  nodejs,
+  wl-clipboard,
+  fontconfig,
+  vulkan-loader,
+  libxkbcommon,
+  openssl,
+  xdotool,
   pkg-config,
   wrapGAppsHook3,
   gtk3,
-  webkitgtk_4_1,
   dbus,
   libayatana-appindicator,
   libgbm,
@@ -36,28 +39,24 @@ rustPlatform.buildRustPackage {
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ../src ../index.html ../package.json ../package-lock.json ../tsconfig.json
-      ../vite.config.ts ../redan.svg ../tests/email.png
+      ../tests/email.png
       ../src-tauri/src ../src-tauri/build.rs ../src-tauri/icons
-      ../src-tauri/capabilities ../src-tauri/tauri.conf.json
+      ../src-tauri/tauri.conf.json
       ../src-tauri/Cargo.toml ../src-tauri/Cargo.lock
     ];
   };
   cargoLock.lockFile = ../src-tauri/Cargo.lock;
   cargoRoot = "src-tauri";
   buildAndTestSubdir = "src-tauri";
-  buildFeatures = [ "tauri/custom-protocol" ];
-  npmDeps = importNpmLock { npmRoot = ../.; };
   nativeBuildInputs = [
-    nodejs importNpmLock.npmConfigHook pkg-config wrapGAppsHook3
+    pkg-config wrapGAppsHook3
     rustPlatform.bindgenHook
   ];
   buildInputs = [
-    gtk3 webkitgtk_4_1 dbus libgbm libxcb libxrandr libglvnd wayland
+    gtk3 libxkbcommon openssl fontconfig vulkan-loader xdotool dbus libgbm libxcb libxrandr libglvnd wayland
     pipewire gst_all_1.gstreamer gst_all_1.gst-plugins-base
   ];
 
-  preBuild = "npm run build";
   postInstall = ''
     mkdir -p "$out/share/applications"
     cp ${desktop}/share/applications/Redan.desktop "$out/share/applications/"
@@ -68,8 +67,8 @@ rustPlatform.buildRustPackage {
   '';
   preFixup = ''
     gappsWrapperArgs+=(
-      --prefix PATH : "${lib.makeBinPath [ ocr ]}"
-      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ libayatana-appindicator libx11 libxi ]}"
+      --prefix PATH : "${lib.makeBinPath [ ocr wl-clipboard ]}"
+      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ libayatana-appindicator libx11 libxi libxkbcommon vulkan-loader wayland libxcb ]}"
       --prefix GST_PLUGIN_PATH_1_0 : "${pipewire}/lib/gstreamer-1.0:${gst_all_1.gst-plugins-base}/lib/gstreamer-1.0"
     )
   '';

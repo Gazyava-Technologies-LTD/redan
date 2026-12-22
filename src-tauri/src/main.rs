@@ -1,294 +1,339 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod capture;
 mod detector;
+mod editor;
+mod integration;
 mod ocr;
 mod output;
 mod sanitize;
-#[cfg(target_os = "linux")]
-mod wayland_clipboard;
+mod snip;
 #[cfg(target_os = "linux")]
 mod wayland_shortcuts;
-fn bind(app: &AppHandle, key: &str, clipboard: bool) -> Result<(), String> {
-    app.global_shortcut()
-        .on_shortcut(key, move |app, _, event| {
-            if event.state != ShortcutState::Pressed {
-                return;
-            }
-            if clipboard {
-                sanitize::start(app.clone())
-            } else if !capture::cancel_if_active(app) {
-                action(app, "region")
-            }
-        })
-        .map_err(|_| "Shortcut unavailable. Try another combination.".to_string())
-}
 use detector::{Detector, Hit, Settings};
+use editor::Editor;
+use global_hotkey::hotkey::HotKey as Shortcut;
+use gpui::{prelude::*, *};
+use image::RgbaImage;
 use ocr::OcrProvider;
-use std::sync::Mutex;
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager,
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+    time::Duration,
 };
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-struct Preferences(Mutex<Settings>);
-fn show(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+type Bus = async_channel::Sender<Event>;
+enum Event {
+    Open,
+    Settings,
+    Key(u32),
+    Quit,
+    Dismiss,
+    Load(RgbaImage),
+    Capture(&'static str),
+    Sanitize,
+    Note(String),
+    Configure(Settings),
+    Grabbed(u64, &'static str, Result<Vec<capture::Display>, String>),
+    Cancel,
+    Scanned(u64, Arc<RgbaImage>, bool, Result<Vec<Hit>, String>),
+    Sanitized(String),
+}
+
+#[cfg(target_os = "linux")]
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap())
+}
+fn clipboard_message(why: &str) -> &'static str {
+    match why {
+        "empty" => "No image on the clipboard",
+        "wl" => "Install wl-clipboard for Wayland",
+        "large" => "Image too large",
+        "changed" => "Clipboard changed. No image replaced.",
+        "ocr" | "unreadable" => "OCR failed. Clipboard unchanged.",
+        "rules" => "Check your detection rules.",
+        _ => "Clipboard unavailable",
     }
 }
-fn action(app: &AppHandle, mode: &str) {
-    if app.get_webview_window("overlay-0").is_some() {
-        return;
-    }
-    if mode == "settings" || mode == "open" {
-        show(app)
-    }
-    let _ = app.emit_to("main", "action", mode);
-}
-#[tauri::command]
-fn preferences(state: tauri::State<Preferences>, app: AppHandle) -> (Settings, bool, bool, bool) {
-    let s = state.0.lock().unwrap().clone();
-    #[cfg(target_os = "linux")]
-    if capture::is_wayland() {
-        wayland_shortcuts::update(&app, &s);
-        return (s, false, false, true);
-    }
-    let registered = app.global_shortcut().is_registered(s.shortcut.as_str());
-    let clipboard = app
-        .global_shortcut()
-        .is_registered(s.sanitize_shortcut.as_str());
-    (s, registered, clipboard, false)
-}
-fn config_path(app: &AppHandle) -> std::path::PathBuf {
-    #[cfg(debug_assertions)]
-    if option_env!("REDAN_TEST_DISPLAY") == Some("1") {
-        return std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.temp/preferences.json");
-    }
-    app.path()
-        .app_config_dir()
-        .expect("app configuration folder")
-        .join("preferences.json")
-}
-#[tauri::command]
-async fn configure(
-    app: AppHandle,
-    state: tauri::State<'_, Preferences>,
-    settings: Settings,
-) -> Result<(), String> {
-    Detector::new(&settings)?;
-    if settings.shortcut_enabled
-        && settings.sanitize_enabled
-        && settings.shortcut.parse::<Shortcut>().ok()
-            == settings.sanitize_shortcut.parse::<Shortcut>().ok()
-    {
-        return Err("Choose different shortcuts for capture and clipboard.".into());
-    }
-    let mut old = state.0.lock().unwrap();
-    let keys = (!capture::is_wayland()).then(|| app.global_shortcut());
-    let mut added = Vec::new();
-    let mut remove = Vec::new();
-    for (prev, enabled, next, on, clipboard) in [
-        (
-            &old.shortcut,
-            old.shortcut_enabled,
-            &settings.shortcut,
-            settings.shortcut_enabled,
-            false,
-        ),
-        (
-            &old.sanitize_shortcut,
-            old.sanitize_enabled,
-            &settings.sanitize_shortcut,
-            settings.sanitize_enabled,
-            true,
-        ),
-    ] {
-        let Some(keys) = keys else {
-            if on && next.parse::<Shortcut>().is_err() {
-                return Err("Invalid shortcut combination".into());
+fn scan(tx: Bus, id: u64, image: Arc<RgbaImage>, rescan: bool, cfg: Settings) {
+    thread::spawn(move || {
+        let result = ocr::Local.recognize(&image).and_then(|lines| {
+            if lines.iter().flatten().all(|w| w.text.trim().is_empty()) {
+                return Err("No readable text · Review manually".into());
             }
-            continue;
-        };
-        if on && (!enabled || prev != next) {
-            if let Err(error) = bind(&app, next, clipboard) {
-                for key in added {
-                    let _ = keys.unregister(key);
-                }
-                return Err(error);
-            }
-            added.push(next.as_str());
-        }
-        if enabled && (!on || prev != next) && keys.is_registered(prev.as_str()) {
-            remove.push(prev.as_str())
-        }
-    }
-    let file = config_path(&app);
-    let tmp = file.with_extension("tmp");
-    let result = std::fs::create_dir_all(file.parent().unwrap())
-        .and_then(|_| std::fs::write(&tmp, serde_json::to_vec_pretty(&settings)?))
-        .and_then(|_| std::fs::rename(tmp, file));
-    if result.is_err() {
-        if let Some(keys) = keys {
-            for key in added {
-                let _ = keys.unregister(key);
-            }
-        }
-        return Err("Cannot save preferences".into());
-    }
-    if let Some(keys) = keys {
-        for key in remove {
-            let _ = keys.unregister(key);
-        }
-    }
-    #[cfg(target_os = "linux")]
-    if capture::is_wayland()
-        && (old.shortcut != settings.shortcut
-            || old.shortcut_enabled != settings.shortcut_enabled
-            || old.sanitize_shortcut != settings.sanitize_shortcut
-            || old.sanitize_enabled != settings.sanitize_enabled)
-    {
-        wayland_shortcuts::update(&app, &settings);
-    }
-    *old = settings;
-    Ok(())
+            Ok(Detector::new(&cfg)?.scan(&lines))
+        });
+        let _ = tx.try_send(Event::Scanned(id, image, rescan, result));
+    });
 }
-#[tauri::command]
-async fn scan(
-    request: tauri::ipc::Request<'_>,
-    state: tauri::State<'_, Preferences>,
-) -> Result<Vec<Hit>, String> {
-    let data = output::raw(&request)?;
-    if data.len() < 8 {
-        return Err("Missing pixels".into());
-    }
-    let w = u32::from_le_bytes(data[0..4].try_into().unwrap());
-    let h = u32::from_le_bytes(data[4..8].try_into().unwrap());
-    if w == 0 || h == 0 || u64::from(w) * u64::from(h) != ((data.len() - 8) / 4) as u64 {
-        return Err("Invalid dimensions".into());
-    }
-    let image = image::RgbaImage::from_raw(w, h, data[8..].to_vec()).ok_or("Missing image data")?;
-    let settings = state.0.lock().unwrap().clone();
-    recognize(image, settings)
-        .await
-        .map_err(|e| e.to_string())?
+async fn show(
+    cx: &mut AsyncApp,
+    editor: Entity<Editor>,
+    tx: Bus,
+) -> anyhow::Result<WindowHandle<Editor>> {
+    let bounds = cx.update(|cx| Bounds::centered(None, size(px(1090.), px(702.)), cx));
+    cx.open_window(
+        WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Redan".into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(600.), px(500.))),
+            app_id: Some("app.redan.desktop".into()),
+            ..Default::default()
+        },
+        move |w, cx| {
+            w.on_window_should_close(cx, move |_, _| {
+                let _ = tx.try_send(Event::Dismiss);
+                false
+            });
+            w.focus(&editor.read(cx).focus.clone(), cx);
+            editor
+        },
+    )
+    .await
 }
-type ScanTask = tauri::async_runtime::JoinHandle<Result<Vec<Hit>, String>>;
-fn recognize(image: image::RgbaImage, s: Settings) -> ScanTask {
-    tauri::async_runtime::spawn_blocking(move || {
-        let lines = ocr::Local.recognize(&image)?;
-        Ok(Detector::new(&s)?.scan(&lines))
-    })
-}
-#[tauri::command]
-fn dismiss(window: tauri::WebviewWindow) {
-    let _ = window.hide();
-}
+
 fn main() {
-    let mut builder = tauri::Builder::default();
-    if !capture::is_wayland() {
-        builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
-    }
-    #[cfg(target_os = "linux")]
-    let builder = builder.manage(wayland_shortcuts::Bindings::default());
-    builder
-        .manage(capture::Session::default())
-        .manage(output::ClipboardOwner::default())
-        .setup(|app| {
-            let saved: Option<Settings> = std::fs::read(config_path(app.handle()))
-                .ok()
-                .and_then(|b| serde_json::from_slice(&b).ok());
-            let first_run = saved.is_none();
-            let mut settings = saved.unwrap_or_default();
-
-            if !capture::is_wayland()
-                && settings.shortcut_enabled
-                && bind(app.handle(), &settings.shortcut, false).is_err()
-                && first_run
-            {
-                for shortcut in [
-                    "CommandOrControl+Alt+Shift+S",
-                    "CommandOrControl+Alt+Shift+R",
-                ] {
-                    if bind(app.handle(), shortcut, false).is_ok() {
-                        settings.shortcut = shortcut.to_owned();
-                        break;
-                    }
+    gpui_platform::application()
+        .with_assets(editor::Assets)
+        .run(|cx| {
+            cx.set_quit_mode(QuitMode::Explicit);
+            let (tx, rx) = async_channel::unbounded();
+            let preview = cfg!(feature = "preview") && std::env::args().any(|s| s == "--preview");
+            let cfg = if preview {
+                Settings::default()
+            } else {
+                std::fs::read(integration::config_path())
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default()
+            };
+            let view = cx.new(|cx| Editor::new(tx.clone(), cfg, cx));
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                #[cfg(feature = "preview")]
+                if preview {
+                    let h = show(cx, view, tx).await.unwrap();
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1250))
+                        .await;
+                    h.update(cx, |_, w, _| {
+                        w.render_to_image().unwrap().save("preview.png").unwrap()
+                    })
+                    .unwrap();
+                    cx.update(|cx| cx.quit());
+                    return;
                 }
-            }
-            if !capture::is_wayland() && settings.sanitize_enabled {
-                let _ = bind(app.handle(), &settings.sanitize_shortcut, true);
-            }
-            app.manage(Preferences(Mutex::new(settings)));
-            let menu = Menu::new(app)?;
-            for (id, title) in [
-                ("open", "Show Redan"),
-                ("region", "Capture Region"),
-                ("window", "Capture Window"),
-                ("screen", "Capture Screen"),
-                ("sanitize", "Sanitize Clipboard Image"),
-                ("settings", "Settings"),
-                ("quit", "Quit"),
-            ] {
-                menu.append(&MenuItem::with_id(app, id, title, true, None::<&str>)?)?;
-            }
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("Redan")
-                .menu(&menu)
-                .show_menu_on_left_click(false)
-                .on_tray_icon_event(|tray, e| {
-                    if matches!(
-                        e,
-                        TrayIconEvent::Click {
-                            button: MouseButton::Left,
-                            button_state: MouseButtonState::Up,
-                            ..
+                let _tray = integration::tray(tx.clone());
+                let mut keys = integration::Keys::new(tx.clone());
+                let mut window: Option<WindowHandle<Editor>> = None;
+                let mut overlays: Vec<WindowHandle<snip::Snip>> = vec![];
+                let mut cancel = Arc::new(AtomicBool::new(false));
+                let (mut capturing, mut restore, mut sanitizing) = (false, false, false);
+                let mut generation = 0;
+                let _ = tx.try_send(Event::Open);
+                if let Err(msg) = keys.apply(&cx.update(|a| view.read(a).cfg.clone())) {
+                    let _ = tx.try_send(Event::Note(msg));
+                }
+                while let Ok(mut event) = rx.recv().await {
+                    let cfg = cx.update(|a| view.read(a).cfg.clone());
+                    if let Event::Key(id) = event {
+                        event = if cfg.shortcut.parse::<Shortcut>().is_ok_and(|k| k.id() == id) {
+                            Event::Capture("region")
+                        } else {
+                            Event::Sanitize
                         }
-                    ) {
-                        action(tray.app_handle(), "region")
                     }
-                })
-                .on_menu_event(|app, e| match e.id.as_ref() {
-                    "sanitize" => sanitize::start(app.clone()),
-                    "quit" => app.exit(0),
-                    mode => action(app, mode),
-                })
-                .build(app)?;
-            Ok(())
-        })
-        .on_window_event(|w, e| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
-                if w.label() == "main" {
-                    api.prevent_close();
-                    let _ = w.hide();
-                    let _ = w.emit("discard", ());
-                } else if w.label().starts_with("overlay-") {
-                    api.prevent_close();
-                    let app = w.app_handle().clone();
-                    tauri::async_runtime::spawn_blocking(move || capture::end(&app));
+                    if capturing && matches!(event, Event::Capture(_)) {
+                        event = Event::Cancel;
+                    }
+                    if capturing
+                        && matches!(
+                            event,
+                            Event::Cancel | Event::Open | Event::Settings | Event::Load(_)
+                        )
+                    {
+                        cancel.store(true, Ordering::Release);
+                        capturing = false;
+                        generation += 1;
+                        for h in overlays.drain(..) {
+                            let _ = h.update(cx, |_, w, _| w.remove_window());
+                        }
+                    }
+                    match event {
+                        Event::Quit => {
+                            cx.update(|a| a.quit());
+                            break;
+                        }
+                        Event::Open | Event::Settings => {
+                            if window.is_none() {
+                                match show(cx, view.clone(), tx.clone()).await {
+                                    Ok(h) => window = Some(h),
+                                    Err(e) => {
+                                        eprintln!("Cannot open Redan: {e}");
+                                        cx.update(|a| a.quit());
+                                        break;
+                                    }
+                                }
+                            }
+                            let _ = window.unwrap().update(cx, |v, w, cx| {
+                                w.activate_window();
+                                if matches!(event, Event::Settings) {
+                                    v.command("Settings", w, cx)
+                                }
+                            });
+                        }
+                        Event::Dismiss => {
+                            generation += 1;
+                            if let Some(h) = window.take() {
+                                let _ = h.update(cx, |_, w, _| w.remove_window());
+                            }
+                            cx.update(|a| {
+                                view.update(a, |v, cx| {
+                                    let (im, hits) = editor::sample();
+                                    v.load(Arc::new(im), hits, true, None, cx)
+                                })
+                            });
+                        }
+                        Event::Cancel => {
+                            if restore {
+                                let _ = tx.try_send(Event::Open);
+                            }
+                        }
+                        Event::Capture(mode) => {
+                            if cx.update(|a| view.read(a).busy) {
+                                continue;
+                            }
+                            restore = window.is_some();
+                            if let Some(h) = window.take() {
+                                let _ = h.update(cx, |_, w, _| w.remove_window());
+                            }
+                            capturing = true;
+                            generation += 1;
+                            let id = generation;
+                            cancel = Arc::default();
+                            let stop = cancel.clone();
+                            let bus = tx.clone();
+                            thread::spawn(move || {
+                                thread::sleep(Duration::from_millis(160));
+                                if !stop.load(Ordering::Acquire) {
+                                    let _ = bus.try_send(Event::Grabbed(
+                                        id,
+                                        mode,
+                                        capture::grab(mode, &stop),
+                                    ));
+                                }
+                            });
+                        }
+                        Event::Grabbed(id, mode, r) if id == generation && capturing => match r {
+                            Ok(mut ds)
+                                if capture::is_wayland() && mode != "region" && !ds.is_empty() =>
+                            {
+                                let _ = tx.try_send(Event::Load(ds.remove(0).pixels));
+                            }
+                            Ok(ds) if !ds.is_empty() => {
+                                overlays = snip::open(ds, mode, tx.clone(), cx).await;
+                                if overlays.is_empty() {
+                                    let _ = tx.try_send(Event::Cancel);
+                                }
+                            }
+                            Ok(_) => {
+                                let _ = tx.try_send(Event::Cancel);
+                            }
+                            Err(msg) => {
+                                let _ = tx.try_send(Event::Open);
+                                let _ = tx.try_send(Event::Note(msg));
+                            }
+                        },
+                        Event::Load(image) => {
+                            generation += 1;
+                            cx.update(|a| {
+                                view.update(a, |v, cx| {
+                                    v.busy = true;
+                                    v.panel.clear();
+                                    v.note = "Scanning…".into();
+                                    cx.notify()
+                                })
+                            });
+                            scan(tx.clone(), generation, Arc::new(image), false, cfg);
+                            let _ = tx.try_send(Event::Open);
+                        }
+                        Event::Scanned(id, image, rescan, result) if id == generation => {
+                            let (hits, err) = match result {
+                                Ok(h) => (h, None),
+                                Err(e) => (vec![], Some(e)),
+                            };
+                            cx.update(|a| {
+                                view.update(a, |v, cx| {
+                                    if rescan {
+                                        v.rescan(hits, err, cx)
+                                    } else {
+                                        v.load(image, hits, false, err, cx)
+                                    }
+                                })
+                            });
+                        }
+                        Event::Sanitize if !sanitizing => {
+                            sanitizing = true;
+                            let bus = tx.clone();
+                            thread::spawn(move || {
+                                let note = match sanitize::sanitize(&cfg) {
+                                    Ok(0) => "No matches · Clipboard unchanged".into(),
+                                    Ok(n) => format!("Clipboard · {n} masked"),
+                                    Err(e) => clipboard_message(e).into(),
+                                };
+                                let _ = bus.try_send(Event::Sanitized(note));
+                            });
+                        }
+                        Event::Sanitized(note) => {
+                            sanitizing = false;
+                            let _ = tx.try_send(Event::Note(note));
+                            if window.is_none() && !capturing {
+                                let _ = tx.try_send(Event::Open);
+                            }
+                        }
+                        Event::Note(note) => cx.update(|a| {
+                            view.update(a, |v, cx| {
+                                v.note = note;
+                                cx.notify()
+                            })
+                        }),
+                        Event::Configure(next) => {
+                            if cx.update(|a| view.read(a).busy) {
+                                continue;
+                            }
+                            if let Err(e) = keys.apply(&next) {
+                                let _ = tx.try_send(Event::Note(e));
+                                continue;
+                            }
+                            if integration::save(&next).is_err() {
+                                let _ = keys.apply(&cfg);
+                                let _ = tx.try_send(Event::Note("Could not save settings".into()));
+                                continue;
+                            }
+                            cx.update(|a| {
+                                view.update(a, |v, cx| {
+                                    v.cfg = next.clone();
+                                    v.panel.clear();
+                                    v.note = "Settings saved".into();
+                                    if !v.demo && cfg != next {
+                                        generation += 1;
+                                        v.busy = true;
+                                        scan(tx.clone(), generation, v.image.clone(), true, next)
+                                    }
+                                    cx.notify()
+                                })
+                            });
+                        }
+                        _ => {}
+                    }
                 }
-            }
-        })
-        .invoke_handler(tauri::generate_handler![
-            sanitize::sanitize,
-            capture::capture,
-            capture::frame,
-            capture::detections,
-            capture::reveal,
-            capture::change_mode,
-            capture::finish,
-            output::copy_png,
-            output::choose_folder,
-            output::save_png,
-            scan,
-            preferences,
-            configure,
-            dismiss
-        ])
-        .run(tauri::generate_context!())
-        .expect("Failed to launch Redan");
+            })
+            .detach();
+        });
 }

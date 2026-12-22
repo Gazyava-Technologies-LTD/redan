@@ -1,0 +1,624 @@
+mod icons;
+pub mod pixels;
+mod ui;
+use crate::{
+    detector::{Detector, Hit},
+    Bus, Event, Settings,
+};
+use gpui::{prelude::*, *};
+use image::RgbaImage;
+use pixels::{Edits, Mask, Pt, Rect, Stroke};
+use std::{borrow::Cow, sync::Arc};
+
+pub struct Assets;
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        Ok(icons::get(path).map(|svg| Cow::Borrowed(svg.as_bytes())))
+    }
+    fn list(&self, _: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(vec![])
+    }
+}
+pub fn texture(mut pixels: RgbaImage) -> Arc<RenderImage> {
+    for p in pixels.pixels_mut() {
+        p.0.swap(0, 2)
+    }
+    Arc::new(RenderImage::new([image::Frame::new(pixels)]))
+}
+pub fn sample() -> (RgbaImage, Vec<Hit>) {
+    let im = image::load_from_memory(include_bytes!("../sample.png"))
+        .unwrap()
+        .into_rgba8();
+    let hits = [
+        (325, 258, 454, "API KEY"),
+        (325, 398, 268, "IP"),
+        (399, 584, 268, "EMAIL"),
+    ]
+    .into_iter()
+    .map(|(x, y, width, kind)| Hit {
+        x,
+        y,
+        width,
+        height: 40,
+        kind,
+        strict: false,
+    })
+    .collect();
+    (im, hits)
+}
+#[derive(Clone, Copy)]
+enum Drag {
+    Draw(Pt),
+    Move(usize, Pt),
+    Resize(usize, Pt),
+    Pan(f32, f32),
+}
+#[derive(Clone, Copy)]
+struct View {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+impl View {
+    fn pixel(&self, p: Point<Pixels>) -> Pt {
+        (
+            ((f32::from(p.x) - self.x) / self.z).round() as i32,
+            ((f32::from(p.y) - self.y) / self.z).round() as i32,
+        )
+    }
+}
+pub struct Editor {
+    pub tx: Bus,
+    pub focus: FocusHandle,
+    pub cfg: Settings,
+    pub note: String,
+    pub panel: String,
+    pub image: Arc<RgbaImage>,
+    pub busy: bool,
+    pub demo: bool,
+    pub error: bool,
+    history: Vec<Edits>,
+    index: usize,
+    preview: Arc<RenderImage>,
+    active: Option<usize>,
+    tool: String,
+    zoom: f32,
+    pan: (f32, f32),
+    drag: Option<Drag>,
+    pending: Option<Rect>,
+    side: bool,
+    field: String,
+    draft: Settings,
+    hover: String,
+    zoom_scale: f32,
+}
+impl Editor {
+    pub fn new(tx: Bus, cfg: Settings, cx: &mut App) -> Self {
+        let (im, hits) = sample();
+        let edits = Edits::new(&im, hits);
+        let preview = texture(pixels::render(&im, &edits, &cfg));
+        Self {
+            tx,
+            focus: cx.focus_handle(),
+            draft: cfg.clone(),
+            cfg,
+            note: "Local OCR".into(),
+            panel: String::new(),
+            image: Arc::new(im),
+            busy: false,
+            demo: true,
+            error: false,
+            history: vec![edits],
+            index: 0,
+            preview,
+            active: None,
+            tool: "Select".into(),
+            zoom: 0.,
+            pan: (0., 0.),
+            drag: None,
+            pending: None,
+            side: true,
+            field: String::new(),
+            hover: String::new(),
+            zoom_scale: 1.,
+        }
+    }
+    pub fn load(
+        &mut self,
+        image: Arc<RgbaImage>,
+        hits: Vec<Hit>,
+        demo: bool,
+        err: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.history = vec![Edits::new(&image, hits)];
+        self.index = 0;
+        self.busy = false;
+        self.demo = demo;
+        self.error = err.is_some();
+        self.note = err.unwrap_or_else(|| "Local OCR".into());
+        self.image = image;
+        self.panel.clear();
+        self.reset();
+        self.refresh(cx);
+    }
+    pub fn rescan(&mut self, hits: Vec<Hit>, err: Option<String>, cx: &mut Context<Self>) {
+        let mut e = self.edits().clone();
+        e.masks.retain(|m| m.kind == "MANUAL");
+        e.masks.extend(hits.into_iter().map(Mask::from));
+        self.history = vec![e];
+        self.index = 0;
+        self.busy = false;
+        self.error = err.is_some();
+        self.note = err.unwrap_or_else(|| "Local OCR".into());
+        self.reset();
+        self.refresh(cx);
+    }
+    fn send(&self, e: Event) {
+        let _ = self.tx.try_send(e);
+    }
+    fn edits(&self) -> &Edits {
+        &self.history[self.index]
+    }
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let preview = texture(pixels::render(&self.image, self.edits(), &self.cfg));
+        cx.drop_image(std::mem::replace(&mut self.preview, preview), None);
+        cx.notify();
+    }
+    fn reset(&mut self) {
+        self.zoom = 0.;
+        self.pan = (0., 0.);
+        self.drag = None;
+        self.active = None;
+        self.pending = None;
+        self.tool = "Select".into()
+    }
+    fn commit(&mut self, e: Edits, cx: &mut Context<Self>) {
+        self.history.truncate(self.index + 1);
+        self.history.push(e);
+        if self.history.len() > 100 {
+            self.history.remove(0);
+        }
+        self.index = self.history.len() - 1;
+        self.pending = None;
+        self.refresh(cx);
+    }
+    fn save_pref(&mut self) {
+        if let Err(e) = crate::integration::save(&self.cfg) {
+            self.note = e.to_string();
+        }
+    }
+    fn toggle(&mut self, i: usize, cx: &mut Context<Self>) {
+        let mut e = self.edits().clone();
+        if let Some(m) = e.masks.get_mut(i) {
+            m.enabled = !m.enabled;
+            self.commit(e, cx)
+        }
+    }
+    fn focus_mask(&mut self, i: usize) {
+        self.active = Some(i);
+        self.tool = "Select".into();
+        self.pending = None;
+        let r = self.edits().masks[i].r;
+        let v = self.edits().crop;
+        self.zoom = 1.8;
+        self.pan = (
+            ((v.x + v.w / 2 - r.x - r.w / 2) as f32) * self.zoom,
+            ((v.y + v.h / 2 - r.y - r.h / 2) as f32) * self.zoom,
+        );
+    }
+    fn field_value(&mut self) -> Option<&mut String> {
+        match self.field.as_str() {
+            "Capture shortcut" => Some(&mut self.draft.shortcut),
+            "Clipboard shortcut" => Some(&mut self.draft.sanitize_shortcut),
+            "Private terms" => Some(&mut self.draft.literals),
+            "Regex patterns" => Some(&mut self.draft.patterns),
+            _ => None,
+        }
+    }
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &e.keystroke;
+        let ctrl = k.modifiers.control || k.modifiers.platform;
+        let key = k.key.as_str();
+        if key == "escape" {
+            self.command("Cancel", window, cx);
+            return;
+        }
+        if self.panel == "Settings" {
+            if let Some(v) = self.field_value() {
+                if ctrl && key == "v" {
+                    if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
+                        v.push_str(&t)
+                    }
+                } else if ctrl && key == "a" {
+                    v.clear()
+                } else if key == "backspace" {
+                    v.pop();
+                } else if key == "enter" {
+                    v.push('\n')
+                } else if !ctrl {
+                    if let Some(c) = &k.key_char {
+                        v.push_str(c)
+                    }
+                }
+                cx.notify();
+            }
+            return;
+        }
+        let cmd = if ctrl {
+            match key {
+                "z" if k.modifiers.shift => "Redo",
+                "z" => "Undo",
+                "y" => "Redo",
+                "v" => "Paste",
+                "o" => "Open",
+                "s" => "Save",
+                "c" => "Copy",
+                "0" => "Fit",
+                "1" => "Actual",
+                "," => "Settings",
+                _ => return,
+            }
+        } else {
+            match key {
+                "enter" if self.tool == "Crop" => "Apply",
+                "enter" => "Copy",
+                "backspace" | "delete" => "Delete",
+                "v" => "Select",
+                "h" => "Pan",
+                "c" => "Crop",
+                "r" => "Redact",
+                "a" => "Arrow",
+                "b" => "Box",
+                _ => return,
+            }
+        };
+        self.command(cmd, window, cx)
+    }
+    pub(crate) fn command(&mut self, cmd: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let mut e = self.edits().clone();
+        let mut persist = false;
+        let mut render = false;
+        self.hover.clear();
+        if self.panel == "Capture" && cmd != "Capture" {
+            self.panel.clear()
+        }
+        match cmd {
+            "Select" | "Pan" | "Crop" | "Redact" | "Arrow" | "Box" => {
+                self.tool = cmd.into();
+                self.pending = None;
+                self.active = None;
+                self.drag = None;
+                self.panel.clear()
+            }
+            "Cancel" => {
+                self.panel.clear();
+                self.tool = "Select".into();
+                self.pending = None;
+                self.active = None;
+                self.drag = None;
+                self.field.clear()
+            }
+            "Delete" => {
+                if let Some(i) = self.active.take() {
+                    if e.masks[i].kind == "MANUAL" {
+                        e.masks.remove(i);
+                        self.commit(e, cx)
+                    } else {
+                        self.toggle(i, cx)
+                    }
+                }
+            }
+            "Undo" | "Redo" => {
+                if cmd == "Undo" {
+                    self.index = self.index.saturating_sub(1)
+                } else {
+                    self.index = (self.index + 1).min(self.history.len() - 1)
+                }
+                self.reset();
+                render = true
+            }
+            "Apply" => {
+                if let Some(r) = self.pending.filter(|r| r.w > 1 && r.h > 1) {
+                    e.crop = r;
+                    self.reset();
+                    self.commit(e, cx)
+                }
+            }
+            "Capture" => {
+                if self.panel == "Capture" {
+                    self.panel.clear()
+                } else {
+                    self.panel = cmd.into()
+                }
+            }
+            "Region" => self.send(Event::Capture("region")),
+            "Window" => self.send(Event::Capture("window")),
+            "Screen" => self.send(Event::Capture("screen")),
+            "Sanitize" => self.send(Event::Sanitize),
+            "Open" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                    .pick_file()
+                {
+                    self.file(path)
+                }
+            }
+            "Paste" => match crate::sanitize::paste() {
+                Ok(im) => self.send(Event::Load(im)),
+                Err(why) => self.note = crate::clipboard_message(why).into(),
+            },
+            "Save" | "Copy" => {
+                if self.busy || self.tool == "Crop" {
+                    self.note = "Finish the crop or scan before exporting".into();
+                    cx.notify();
+                    return;
+                }
+                if self.error
+                    && rfd::MessageDialog::new()
+                        .set_title("Check redactions")
+                        .set_description(
+                            "Detection failed. Have you checked and masked this image manually?",
+                        )
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show()
+                        != rfd::MessageDialogResult::Yes
+                {
+                    return;
+                }
+                let out = pixels::render(&self.image, &e, &self.cfg);
+                if cmd == "Copy" {
+                    match crate::sanitize::copy(out) {
+                        Ok(()) => {
+                            self.note = "Copied".into();
+                            self.send(Event::Dismiss)
+                        }
+                        Err(why) => self.note = crate::clipboard_message(why).into(),
+                    }
+                } else {
+                    self.note = match crate::output::save(out, self.cfg.folder.clone()) {
+                        Ok(true) => "PNG saved".into(),
+                        Ok(false) => "Save cancelled".into(),
+                        Err(s) => s,
+                    };
+                }
+            }
+            "Settings" => {
+                self.panel = cmd.into();
+                self.draft = self.cfg.clone();
+                self.field.clear()
+            }
+            "Folder" => {
+                if let Some(f) = rfd::FileDialog::new().pick_folder() {
+                    self.draft.folder = f.to_string_lossy().into_owned()
+                }
+            }
+            "Ask each time" => self.draft.folder.clear(),
+            "Save settings" => {
+                if let Err(s) = Detector::new(&self.draft) {
+                    self.note = s;
+                    cx.notify();
+                    return;
+                }
+                self.send(Event::Configure(self.draft.clone()));
+            }
+            "Global capture" => self.draft.shortcut_enabled ^= true,
+            "Global sanitize" => self.draft.sanitize_enabled ^= true,
+            "Email" => self.draft.email ^= true,
+            "IPv4" => self.draft.ipv4 ^= true,
+            "IPv6" => self.draft.ipv6 ^= true,
+            "Cards" => self.draft.cards ^= true,
+            "Paths" => self.draft.paths ^= true,
+            "IDs" => self.draft.identifiers ^= true,
+            "More bleed" => self.draft.bleed = (self.draft.bleed + 1).min(12),
+            "Less bleed" => self.draft.bleed = self.draft.bleed.saturating_sub(1),
+            "Private terms" | "Regex patterns" | "Capture shortcut" | "Clipboard shortcut" => {
+                self.field = cmd.into()
+            }
+            "Theme" => {
+                let i = ui::THEMES
+                    .iter()
+                    .position(|t| *t == self.cfg.theme)
+                    .unwrap_or(0);
+                self.cfg.theme = ui::THEMES[(i + 1) % ui::THEMES.len()].into();
+                persist = true
+            }
+            "Inspector" => self.side ^= true,
+            "Strict" => {
+                self.cfg.strict ^= true;
+                persist = true;
+                render = true;
+                self.active = None
+            }
+            "Blackout" | "Pill" | "Mosaic" => {
+                self.cfg.style = cmd.into();
+                persist = true;
+                render = true
+            }
+            "Labels" => {
+                self.cfg.labels ^= true;
+                persist = true;
+                render = true
+            }
+            "Frame" => {
+                self.cfg.frame ^= true;
+                self.cfg.frame_configured = true;
+                persist = true;
+                render = true
+            }
+            "Background" => {
+                self.cfg.bg = (self.cfg.bg + 1) % 15;
+                persist = true;
+                render = true
+            }
+            "Pad-" | "Pad+" | "Corners-" | "Corners+" | "Shadow-" | "Shadow+" => {
+                let (v, step, max) = if cmd.starts_with("Pad") {
+                    (&mut self.cfg.pad, 8, 240)
+                } else if cmd.starts_with("Corners") {
+                    (&mut self.cfg.radius, 2, 80)
+                } else {
+                    (&mut self.cfg.shadow, 5, 100)
+                };
+                *v = if cmd.ends_with('+') {
+                    (*v + step).min(max)
+                } else {
+                    v.saturating_sub(step)
+                };
+                persist = true;
+                render = true
+            }
+            "Ink" => {
+                let colors = ["#f8997b", "#86b7fa", "#93d8a0", "#ff565e", "#ffffff"];
+                let i = colors
+                    .iter()
+                    .position(|s| *s == self.cfg.stroke)
+                    .unwrap_or(0);
+                self.cfg.stroke = colors[(i + 1) % colors.len()].into();
+                persist = true
+            }
+            "Actual" => {
+                self.pan = (0., 0.);
+                self.zoom = 1. / w.scale_factor()
+            }
+            "Fit" => {
+                self.pan = (0., 0.);
+                self.zoom = 0.
+            }
+            "+" | "-" => self.change_zoom(if cmd == "+" { 1.2 } else { 1. / 1.2 }),
+            "Minimize" => w.minimize_window(),
+            "Maximize" => w.zoom_window(),
+            "Close" => self.send(Event::Dismiss),
+            "Quit" => self.send(Event::Quit),
+            _ => {
+                if let Some((op, n)) = cmd.split_once(':') {
+                    if let Ok(i) = n.parse::<usize>() {
+                        if i < e.masks.len() {
+                            if op == "eye" {
+                                self.toggle(i, cx)
+                            } else {
+                                self.focus_mask(i)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if persist {
+            self.save_pref()
+        }
+        if render {
+            self.refresh(cx)
+        }
+        cx.notify()
+    }
+    fn file(&mut self, path: std::path::PathBuf) {
+        match std::fs::read(path)
+            .map_err(|_| "Cannot open image".into())
+            .and_then(|bytes| crate::output::decode(&bytes))
+        {
+            Ok(im) => self.send(Event::Load(im)),
+            Err(e) => self.note = e,
+        }
+    }
+    fn change_zoom(&mut self, f: f32) {
+        let old = self.zoom_scale.max(0.001);
+        self.zoom = (old * f).clamp(0.01, 8.0);
+        self.pan.0 *= self.zoom / old;
+        self.pan.1 *= self.zoom / old;
+    }
+    fn down(&mut self, p: Point<Pixels>, v: View) {
+        let pos = v.pixel(p);
+        let view = self.edits().crop;
+        if self.tool == "Pan" {
+            self.drag = Some(Drag::Pan(
+                f32::from(p.x) - self.pan.0,
+                f32::from(p.y) - self.pan.1,
+            ));
+            return;
+        }
+        if self.tool == "Select" {
+            let found = (0..self.edits().masks.len()).rev().find(|&i| {
+                self.edits().visible(i, &self.cfg) && self.edits().masks[i].r.contains(pos)
+            });
+            if let Some(i) = self.active {
+                let pts = self.edits().masks[i].r.clip(view).corners();
+                if let Some(k) = pts
+                    .iter()
+                    .position(|a| ((a.0 - pos.0).abs().max((a.1 - pos.1).abs()) as f32) * v.z <= 7.)
+                {
+                    self.drag = Some(Drag::Resize(i, pts[3 - k]));
+                    return;
+                }
+            }
+            self.active = found;
+            self.drag = found.map(|i| Drag::Move(i, pos));
+        } else {
+            self.drag = Some(Drag::Draw(view.clamp(pos)));
+            self.pending = None
+        }
+    }
+    fn motion(&mut self, p: Point<Pixels>, v: View) {
+        let view = self.edits().crop;
+        let b = view.clamp(v.pixel(p));
+        self.pending = match self.drag {
+            Some(Drag::Pan(x, y)) => {
+                self.pan = (f32::from(p.x) - x, f32::from(p.y) - y);
+                None
+            }
+            Some(Drag::Draw(a) | Drag::Resize(_, a)) => Some(Rect::between(a, b)),
+            Some(Drag::Move(i, a)) => {
+                let r = self.edits().masks[i].r.clip(view);
+                Some(r.moved((
+                    (b.0 - a.0).clamp(view.x - r.x, view.right() - r.right()),
+                    (b.1 - a.1).clamp(view.y - r.y, view.bottom() - r.bottom()),
+                )))
+            }
+            None => return,
+        };
+    }
+    fn up(&mut self, p: Point<Pixels>, v: View, cx: &mut Context<Self>) {
+        self.motion(p, v);
+        let drag = self.drag.take();
+        let Some(r) = self.pending.take() else { return };
+        let mut e = self.edits().clone();
+        match drag {
+            Some(Drag::Draw(a)) => {
+                if r.w.max(r.h) < 3 {
+                    return;
+                }
+                match self.tool.as_str() {
+                    "Crop" if r.w > 1 && r.h > 1 => {
+                        self.pending = Some(r);
+                        return;
+                    }
+                    "Redact" if r.w > 1 && r.h > 1 => {
+                        self.active = Some(e.masks.len());
+                        e.masks.push(Mask {
+                            r,
+                            kind: "MANUAL",
+                            enabled: true,
+                            strict: false,
+                        });
+                        self.tool = "Select".into()
+                    }
+                    "Arrow" | "Box" => e.lines.push(Stroke {
+                        a,
+                        b: e.crop.clamp(v.pixel(p)),
+                        arrow: self.tool == "Arrow",
+                        color: u32::from_str_radix(self.cfg.stroke.trim_start_matches('#'), 16)
+                            .unwrap_or(0xff565e),
+                    }),
+                    _ => return,
+                }
+            }
+            Some(Drag::Move(i, _)) | Some(Drag::Resize(i, _)) if r.w > 1 && r.h > 1 => {
+                if e.masks[i].r.clip(e.crop) == r {
+                    return;
+                }
+                e.masks[i].r = r;
+            }
+            _ => return,
+        }
+        self.commit(e, cx)
+    }
+}

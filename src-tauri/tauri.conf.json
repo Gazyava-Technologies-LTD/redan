@@ -1,32 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Redan",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "app.redan.desktop",
-  "build": {
-    "beforeDevCommand": "npm run dev",
-    "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
-  },
-  "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "Redan",
-        "width": 1240,
-        "height": 820,
-        "minWidth": 850,
-        "minHeight": 600,
-        "center": true,
-        "dragDropEnabled": false,
-        "incognito": true
-      }
-    ],
-    "security": {
-      "csp": "default-src 'self'; img-src 'self' blob: data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"
-    }
-  },
   "bundle": {
     "active": true,
     "targets": "all",
@@ -37,12 +13,34 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "macOS": { "minimumSystemVersion": "12.0" },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
     "linux": {
       "deb": {
-        "depends": ["gstreamer1.0-pipewire", "gstreamer1.0-plugins-base", "xdg-desktop-portal", "libgbm1", "libxcb1", "tesseract-ocr", "tesseract-ocr-eng"]
+        "depends": [
+          "gstreamer1.0-pipewire",
+          "gstreamer1.0-plugins-base",
+          "xdg-desktop-portal",
+          "libgbm1",
+          "libxcb1",
+          "tesseract-ocr",
+          "tesseract-ocr-eng",
+          "wl-clipboard",
+          "libayatana-appindicator3-1",
+          "libgtk-3-0",
+          "libxkbcommon-x11-0",
+          "libvulkan1",
+          "libfontconfig1",
+          "libwayland-client0",
+          "libxdo3"
+        ]
       }
     },
-    "windows": { "webviewInstallMode": { "type": "skip" } }
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      }
+    }
   }
 }

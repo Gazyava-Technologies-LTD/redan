@@ -42,5 +42,12 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=Vision");
         println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     }
-    tauri_build::build()
+    #[cfg(windows)]
+    {
+        println!("cargo:rerun-if-changed=icons/icon.ico");
+        tauri_winres::WindowsResource::new()
+            .set_icon("icons/icon.ico")
+            .compile()
+            .unwrap();
+    }
 }
