@@ -174,4 +174,4 @@ The GitHub workflow runs editor checks and packages all three platforms. A pushe
 
 The compact editor layout draws on the design guidance in [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
-Redan is released under the [MIT license](LICENSE).
+Redan is released under the [GNU AGPL-3.0 license](LICENSE).

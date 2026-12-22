@@ -2,7 +2,7 @@
 name = "redan"
 version = "0.3.0"
 edition = "2021"
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

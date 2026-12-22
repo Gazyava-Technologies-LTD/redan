@@ -76,7 +76,7 @@ rustPlatform.buildRustPackage {
   meta = {
     description = "Screenshot and redact text locally on Wayland and X11";
     homepage = "https://github.com/Gazyava-Technologies-LTD/redan";
-    license = lib.licenses.mit;
+    license = lib.licenses.agpl3Only;
     mainProgram = "redan";
     platforms = [ "x86_64-linux" ];
   };
