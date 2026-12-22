@@ -1,0 +1,35 @@
+name: Nix
+on:
+  push:
+    branches: [main]
+    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml"]
+  pull_request:
+    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build the pinned package and check English OCR
+        run: |
+          nix build --no-update-lock-file -L
+          nix flake check --no-update-lock-file -L
+      - name: Launch the packaged editor on a virtual X11 display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool dbus-x11
+          dbus-run-session -- xvfb-run -a bash -eu -c '
+            export XDG_SESSION_TYPE=x11 GDK_BACKEND=x11
+            ./result/bin/redan &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            timeout 45 xdotool search --sync --onlyvisible --name "^Redan$"
+            kill -0 "$pid"
+          '
