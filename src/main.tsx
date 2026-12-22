@@ -308,11 +308,12 @@ function Editor() {
   useEffect(() => {
     void demo();
     if (!native) return;
-    invoke<[Preferences, boolean, boolean]>("preferences").then(
-      ([v, ok, clipboardOk]) => {
+    invoke<[Preferences, boolean, boolean, boolean]>("preferences").then(
+      ([v, ok, clipboardOk, portal]) => {
         prefs(v);
         style(appearance(v, true));
         flip(v.strict);
+        if (portal) return;
         if (v.sanitizeEnabled && !clipboardOk) {
           notify("Clipboard shortcut unavailable. Change it in Settings.");
           return;
@@ -331,6 +332,9 @@ function Editor() {
     );
     const subs = [
       listen<string>("action", (e) => callbacks.current.action(e.payload)),
+      listen("shortcut-unavailable", () =>
+        notify("Desktop shortcuts unavailable. Use Capture or the tray menu."),
+      ),
       listen<number>("captured", (e) =>
         callbacks.current.image(frame(), e.payload),
       ),

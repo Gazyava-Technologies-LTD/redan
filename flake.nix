@@ -8,11 +8,15 @@
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
       ocr = pkgs.tesseract.override { enableLanguages = [ "eng" ]; };
-      redan = pkgs.callPackage ./nix/package.nix { inherit ocr; };
+      redan = pkgs.callPackage ./nix/source.nix {
+        inherit ocr;
+        rustPlatform = pkgs.rustPackages_1_98.rustPlatform;
+      };
     in {
       packages.${system} = {
         inherit redan;
         default = redan;
+        stable = pkgs.callPackage ./nix/package.nix { inherit ocr; };
       };
 
       checks.${system}.smoke = pkgs.runCommand "redan-check" { } ''

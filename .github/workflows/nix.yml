@@ -2,9 +2,9 @@ name: Nix
 on:
   push:
     branches: [main]
-    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml"]
+    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml", "src-tauri/**", "src/**", "package*.json"]
   pull_request:
-    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml"]
+    paths: ["flake.nix", "flake.lock", "nix/**", "tests/email.png", ".github/workflows/nix.yml", "src-tauri/**", "src/**", "package*.json"]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
 jobs:
   nix:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1

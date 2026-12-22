@@ -14,6 +14,15 @@ trait Images {
     fn read(&mut self) -> Result<RgbaImage, &'static str>;
     fn replace(&mut self, frame: RgbaImage) -> Result<(), &'static str>;
 }
+#[cfg(target_os = "linux")]
+impl Images for crate::wayland_clipboard::Selection<'_> {
+    fn read(&mut self) -> Result<RgbaImage, &'static str> {
+        crate::wayland_clipboard::Selection::read(self)
+    }
+    fn replace(&mut self, frame: RgbaImage) -> Result<(), &'static str> {
+        self.write(frame)
+    }
+}
 impl Images for Clipboard {
     fn read(&mut self) -> Result<RgbaImage, &'static str> {
         let image = self.get_image().map_err(|_| "empty")?;
@@ -75,6 +84,14 @@ fn apply(
 static BUSY: AtomicBool = AtomicBool::new(false);
 fn run(app: &AppHandle) -> Result<usize, &'static str> {
     let settings = app.state::<Preferences>().0.lock().unwrap().clone();
+    #[cfg(target_os = "linux")]
+    if crate::capture::is_wayland() {
+        return apply(
+            &mut crate::wayland_clipboard::Selection(app),
+            &Local,
+            &settings,
+        );
+    }
     let owner = app.state::<ClipboardOwner>();
     let mut slot = owner.0.lock().unwrap();
     if slot.is_none() {

@@ -4,6 +4,10 @@ mod detector;
 mod ocr;
 mod output;
 mod sanitize;
+#[cfg(target_os = "linux")]
+mod wayland_clipboard;
+#[cfg(target_os = "linux")]
+mod wayland_shortcuts;
 fn bind(app: &AppHandle, key: &str, clipboard: bool) -> Result<(), String> {
     app.global_shortcut()
         .on_shortcut(key, move |app, _, event| {
@@ -46,13 +50,18 @@ fn action(app: &AppHandle, mode: &str) {
     let _ = app.emit_to("main", "action", mode);
 }
 #[tauri::command]
-fn preferences(state: tauri::State<Preferences>, app: AppHandle) -> (Settings, bool, bool) {
+fn preferences(state: tauri::State<Preferences>, app: AppHandle) -> (Settings, bool, bool, bool) {
     let s = state.0.lock().unwrap().clone();
+    #[cfg(target_os = "linux")]
+    if capture::is_wayland() {
+        wayland_shortcuts::update(&app, &s);
+        return (s, false, false, true);
+    }
     let registered = app.global_shortcut().is_registered(s.shortcut.as_str());
     let clipboard = app
         .global_shortcut()
         .is_registered(s.sanitize_shortcut.as_str());
-    (s, registered, clipboard)
+    (s, registered, clipboard, false)
 }
 fn config_path(app: &AppHandle) -> std::path::PathBuf {
     #[cfg(debug_assertions)]
@@ -79,7 +88,7 @@ async fn configure(
         return Err("Choose different shortcuts for capture and clipboard.".into());
     }
     let mut old = state.0.lock().unwrap();
-    let keys = app.global_shortcut();
+    let keys = (!capture::is_wayland()).then(|| app.global_shortcut());
     let mut added = Vec::new();
     let mut remove = Vec::new();
     for (prev, enabled, next, on, clipboard) in [
@@ -98,6 +107,12 @@ async fn configure(
             true,
         ),
     ] {
+        let Some(keys) = keys else {
+            if on && next.parse::<Shortcut>().is_err() {
+                return Err("Invalid shortcut combination".into());
+            }
+            continue;
+        };
         if on && (!enabled || prev != next) {
             if let Err(error) = bind(&app, next, clipboard) {
                 for key in added {
@@ -117,13 +132,26 @@ async fn configure(
         .and_then(|_| std::fs::write(&tmp, serde_json::to_vec_pretty(&settings)?))
         .and_then(|_| std::fs::rename(tmp, file));
     if result.is_err() {
-        for key in added {
-            let _ = keys.unregister(key);
+        if let Some(keys) = keys {
+            for key in added {
+                let _ = keys.unregister(key);
+            }
         }
         return Err("Cannot save preferences".into());
     }
-    for key in remove {
-        let _ = keys.unregister(key);
+    if let Some(keys) = keys {
+        for key in remove {
+            let _ = keys.unregister(key);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if capture::is_wayland()
+        && (old.shortcut != settings.shortcut
+            || old.shortcut_enabled != settings.shortcut_enabled
+            || old.sanitize_shortcut != settings.sanitize_shortcut
+            || old.sanitize_enabled != settings.sanitize_enabled)
+    {
+        wayland_shortcuts::update(&app, &settings);
     }
     *old = settings;
     Ok(())
@@ -160,10 +188,15 @@ fn dismiss(window: tauri::WebviewWindow) {
     let _ = window.hide();
 }
 fn main() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if !capture::is_wayland() {
+        builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
+    }
+    #[cfg(target_os = "linux")]
+    let builder = builder.manage(wayland_shortcuts::Bindings::default());
+    builder
         .manage(capture::Session::default())
         .manage(output::ClipboardOwner::default())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let saved: Option<Settings> = std::fs::read(config_path(app.handle()))
                 .ok()
@@ -171,7 +204,8 @@ fn main() {
             let first_run = saved.is_none();
             let mut settings = saved.unwrap_or_default();
 
-            if settings.shortcut_enabled
+            if !capture::is_wayland()
+                && settings.shortcut_enabled
                 && bind(app.handle(), &settings.shortcut, false).is_err()
                 && first_run
             {
@@ -185,7 +219,7 @@ fn main() {
                     }
                 }
             }
-            if settings.sanitize_enabled {
+            if !capture::is_wayland() && settings.sanitize_enabled {
                 let _ = bind(app.handle(), &settings.sanitize_shortcut, true);
             }
             app.manage(Preferences(Mutex::new(settings)));

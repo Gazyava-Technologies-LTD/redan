@@ -19,10 +19,22 @@ fn decode(bytes: &[u8]) -> Result<image::RgbaImage, String> {
 }
 #[tauri::command]
 pub async fn copy_png(
+    app: tauri::AppHandle,
     request: Request<'_>,
     state: tauri::State<'_, ClipboardOwner>,
 ) -> Result<(), String> {
     let pixels = decode(raw(&request)?)?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
+    #[cfg(target_os = "linux")]
+    if crate::capture::is_wayland() {
+        return tauri::async_runtime::spawn_blocking(move || {
+            crate::wayland_clipboard::Selection(&app).write(pixels)
+        })
+        .await
+        .map_err(|_| "Clipboard unavailable")?
+        .map_err(|_| "Could not copy image".into());
+    }
     let mut owner = state.0.lock().unwrap();
     if owner.is_none() {
         *owner = Some(Clipboard::new().map_err(|_| "Clipboard unavailable")?)
