@@ -16,31 +16,11 @@
     "macOS": {
       "minimumSystemVersion": "12.0"
     },
-    "linux": {
-      "deb": {
-        "depends": [
-          "gstreamer1.0-pipewire",
-          "gstreamer1.0-plugins-base",
-          "xdg-desktop-portal",
-          "libgbm1",
-          "libxcb1",
-          "tesseract-ocr",
-          "tesseract-ocr-eng",
-          "wl-clipboard",
-          "libayatana-appindicator3-1",
-          "libgtk-3-0",
-          "libxkbcommon-x11-0",
-          "libvulkan1",
-          "libfontconfig1",
-          "libwayland-client0",
-          "libxdo3"
-        ]
-      }
-    },
     "windows": {
       "webviewInstallMode": {
         "type": "skip"
       }
-    }
+    },
+    "shortDescription": "Capture screenshots and mask sensitive text locally"
   }
 }

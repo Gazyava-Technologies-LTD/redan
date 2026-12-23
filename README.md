@@ -8,26 +8,32 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_x64-setup.exe"><img src="docs/images/installer.svg" width="173" alt="Download the Windows installer"></a>
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan.exe"><img src="docs/images/portable.svg" width="144" alt="Download the portable EXE"></a>
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_amd64.deb"><img src="docs/images/linux.svg" width="144" alt="Download the Linux .deb for AMD64"></a>
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_aarch64.dmg"><img src="docs/images/macos.svg" width="144" alt="Download the macOS .dmg for Apple Silicon"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_x64-setup.exe"><img src="docs/images/installer.svg" width="173" alt="Download the Windows installer"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_x64-portable.exe"><img src="docs/images/portable.svg" width="144" alt="Download the portable EXE"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_amd64.deb"><img src="docs/images/linux.svg" width="144" alt="Download the Linux .deb for AMD64"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_aarch64.dmg"><img src="docs/images/macos.svg" width="144" alt="Download the macOS .dmg for Apple Silicon"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/tag/v0.3.0">v0.3.0</a> · <a href="#downloads">System requirements</a> · <a href="#nixos">NixOS</a> · <a href="#build-from-source">Build from source</a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/tag/v0.4.0">v0.4.0</a> · <a href="#downloads">System requirements</a> · <a href="#wayland">Wayland</a> · <a href="#nixos">NixOS</a> · <a href="#build-from-source">Build from source</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
-  <img src="docs/images/editor-light.png" width="100%" alt="Redan showing a sample TypeScript file with labeled masks covering an API key, an IP address, and an email address.">
+  <img src="docs/images/editor-light.png" width="100%" alt="Redan showing a sample TypeScript file with masks covering an API key, an IP address, and an email address.">
 </picture>
+
+## New in 0.4
+
+The editor and capture toolbar now run in **Rust and GPUI**. The layout takes inspiration from [GazChess](https://github.com/Gazyava-Technologies-LTD/gazchess). Tools sit above the image, detected areas appear on the right, and the status bar shows the exact export size.
+
+Use the panel icon to hide the inspector or the sun and moon icon to cycle through **Carbon**, **Graphite**, **Gruvbox**, **Catppuccin**, **Nord**, and **Light**. Linux users can capture, edit, and copy on [native Wayland](#wayland).
 
 ## Your first screenshot
 
 1. **Capture or paste.** Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> to capture a region, window, or screen. Already have an image? Paste it into Redan or drop in a PNG, JPEG, or WebP.
-2. **Review the masks.** Click the redaction count in the bottom left to jump to a match. Drag a mask to move it or pull a corner to resize it. Use **Redact** to cover anything the scan missed.
-3. **Copy or save.** Press <kbd>Enter</kbd> to copy the edited image and dismiss the editor, or <kbd>Ctrl</kbd> + <kbd>S</kbd> to save a flattened PNG. Choose **Save → Choose folder** to set a default destination.
+2. **Review the masks.** Click a category in **Redactions** to zoom to that match. Drag a mask to move it or pull a corner to resize it. Use **Redact** to cover anything the scan missed.
+3. **Copy or save.** Press <kbd>Enter</kbd> to copy the edited image and dismiss the editor, or <kbd>Ctrl</kbd> + <kbd>S</kbd> to save a flattened PNG. Choose **Settings → Screenshot folder → Choose** to set a default destination.
 
 | Review detected text | Crop before sharing |
 | :--- | :--- |
@@ -39,7 +45,7 @@
 
 ## Paste-to-sanitize
 
-Copy an image anywhere, then press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> while Redan is running. Wait for **Clipboard updated** before pasting. Redan replaces the clipboard image with a copy at its original resolution, with opaque black rectangles over detected text.
+Copy an image anywhere, then press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> while Redan is running. Wait until Redan reports the number of masked areas before pasting. Redan replaces the clipboard image with a copy at its original resolution, with opaque black rectangles over detected text.
 
 This shortcut uses your detection rules and strict mode. It skips the editor and frame settings. If OCR fails or finds no matches, **the original stays on the clipboard**. To review the masks first, use **Ctrl+V** inside Redan.
 
@@ -58,12 +64,12 @@ This shortcut uses your detection rules and strict mode. It skips the editor and
 | Copy and dismiss | <kbd>Ctrl+C</kbd> or <kbd>Enter</kbd> |
 | Save PNG | <kbd>Ctrl+S</kbd> |
 
-On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or disable either global shortcut in **Settings → General**. If the default capture shortcut is taken on first launch, Redan tries Ctrl+Alt+Shift+S, then Ctrl+Alt+Shift+R.
+On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or disable either global shortcut in **Settings**. If your desktop reserves a shortcut, choose a different combination.
 
 - **Capture** a region on one display, click a window, or press Enter for the focused display. Window capture can include obscured areas. Right-click or use the × button to cancel.
-- **Select** an automatic mask to reveal or restore it. A dashed outline marks a revealed match. Select a manual mask and press Delete to remove it. Moving or shrinking a mask can expose text.
+- **Select** an automatic mask to reveal or restore it. A red outline marks a revealed match. Select a manual mask and press Delete to remove it. Moving or shrinking a mask can expose text.
 - **Zoom** with the scroll wheel and pan with the hand tool or middle mouse button. The preview scale has no effect on export resolution.
-- **Frame** adds an optional backdrop, padding, rounded corners, and shadow. Redan remembers these settings separately from the Light, Gruvbox, Catppuccin Mocha, and Nord interface themes.
+- **Frame** adds an optional backdrop, padding, rounded corners, and shadow. Redan remembers these settings separately from the interface theme.
 - **Close** discards the current image and leaves Redan in the tray. A new capture replaces the current session. Use **Quit** in the tray menu to exit.
 
 </details>
@@ -72,7 +78,7 @@ On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or d
 
 Redan runs OCR locally and keeps the original image in memory for undo. It has no upload service, analytics, or screenshot history. The clipboard shortcut runs only when you invoke it. Earlier copies can remain in your operating system’s clipboard history or sync services.
 
-**What gets detected?** Provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Detection**.
+**What gets detected?** Provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Regex patterns**.
 
 <details>
 <summary><strong>How masking, detection rules, and local storage work</strong></summary>
@@ -89,19 +95,29 @@ Redan runs OCR locally and keeps the original image in memory for undo. It has n
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| Windows x64 | [Installer](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_x64-setup.exe) or [portable EXE](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan.exe) | WebView2 and a Windows OCR language pack. Both builds are unsigned. |
-| Linux x86_64 | [Debian / Ubuntu .deb](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_amd64.deb) | Built on Ubuntu 24.04. Install Tesseract and English language data for OCR. |
-| macOS 12+ · Apple Silicon | [Disk image .dmg](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.3.0/Redan_0.3.0_aarch64.dmg) | Drag Redan into Applications and allow Screen Recording for capture. Uses Apple Vision. This build is not notarized. |
+| Windows x64 | [Installer](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_x64-setup.exe) or [portable EXE](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_x64-portable.exe) | Windows OCR with a language pack. Both builds are unsigned. |
+| Linux x86_64 | [Debian / Ubuntu .deb](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_amd64.deb) | Ubuntu 24.04+ or Debian 13+, X11 or [Wayland](#wayland), a Vulkan driver, and Tesseract. |
+| macOS 12+ · Apple Silicon | [Disk image .dmg](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.4.0/Redan_0.4.0_aarch64.dmg) | Drag Redan into Applications and allow Screen Recording for capture. Uses Apple Vision. This build is not notarized. |
 | NixOS x86_64 | [Nix flake](#nixos) | Includes the Linux runtime dependencies and English OCR. |
 
-**Linux capture requires an X11 session**, including on NixOS. On Wayland, paste or import an image. Redan disables Wayland screen capture because the portal can create temporary files. Global shortcuts and tray support depend on your desktop.
+### Wayland
+
+The Linux package supports native Wayland and X11. Redan uses the desktop’s sharing picker on Wayland.
+
+1. Use **Capture → Region** and select a monitor in your desktop's sharing picker. Redan takes one frame and closes the stream. Drag over the area to keep, press Enter for the whole monitor, or press Esc to cancel.
+2. For a complete display or window, choose **Screen** or **Window** directly. Window selection requires a portal backend that offers windows. On monitor-only desktops, use a region.
+3. Review and export as usual. Redan uses `wl-clipboard` for PNG transfers. Some compositors only allow clipboard access while the app has focus. If the clipboard shortcut is unavailable, open Redan and paste with Ctrl+V.
+
+Use a running PipeWire session with a session manager, `xdg-desktop-portal`, and the [ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) backend for your desktop (GNOME, KDE, Hyprland, or wlroots). The picker may say **Share screen**. Redan requests a single source, does not save a permission token, and uses no temporary screenshot file. X11 sessions keep the existing capture toolbar.
+
+On desktops with the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html), the desktop approves the final key combinations. If the portal is unavailable or permission is declined, use the Capture menu or tray.
 
 ### Debian and Ubuntu
 
 From the folder containing the downloaded package, run
 
 ```sh
-sudo apt install ./Redan_0.3.0_amd64.deb tesseract-ocr tesseract-ocr-eng
+sudo apt install ./Redan_0.4.0_amd64.deb
 ```
 
 ### NixOS
@@ -131,47 +147,48 @@ Include `redan` in your flake's `outputs` arguments. Add this module to the `mod
 }
 ```
 
-The [package definition](nix/package.nix) verifies the SHA-256 of the published AMD64 Debian package, patches its library paths for NixOS and includes Tesseract with English data. The flake lives on `main` and was added after the v0.3.0 tag.
+The [default package](nix/source.nix) builds the current sources with PipeWire, GStreamer, and English OCR. Your desktop session supplies the portals. To run the [older v0.3.0 package](nix/package.nix) with X11 capture, use `nix run github:Gazyava-Technologies-LTD/redan#stable`.
 
 </details>
 
 ## Build from source
 
-Redan uses Tauri 2, Rust, React, TypeScript, and Tailwind.
+Use Rust 1.100 or newer. Windows builds need MSVC C++ Build Tools and the Windows SDK. macOS builds need Xcode and Swift. See [the desktop workflow](.github/workflows/desktop.yml) for Ubuntu packages.
 
-Install a current stable Rust toolchain, Node 22.12+ and npm. Windows builds need MSVC C++ Build Tools and the Windows SDK. macOS needs Xcode and Swift. The Ubuntu dependencies are listed in [.github/workflows/desktop.yml](.github/workflows/desktop.yml).
+```sh
+cargo run --locked --manifest-path src-tauri/Cargo.toml
+```
+
+<details>
+<summary><strong>Test and package Redan</strong></summary>
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml native_ocr -- --ignored
+cargo test --locked --manifest-path src-tauri/Cargo.toml real_ocr_in_memory -- --ignored
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+```
+
+The two OCR checks need a local OCR provider and English language support. The Wayland integration tests use a private headless compositor in CI. To render these README examples on Windows, run the following in an empty output directory, adjusting the path to the manifest.
+
+```sh
+cargo run --manifest-path ../src-tauri/Cargo.toml --features preview -- --preview
+```
+
+Windows and macOS packaging uses the Tauri CLI through Node 22 and npm. Substitute `dmg` on macOS. On Ubuntu, use `cargo build --release --locked --manifest-path src-tauri/Cargo.toml` followed by `bash scripts/deb.sh` instead.
 
 ```sh
 npm ci
-npm run tauri dev
-```
-
-For frontend work alone, `npm run dev` starts a loopback Vite preview with the sample and browser-based editing. Desktop scanning, the tray, persistence and global keys require the native build. Use synthetic inputs while developing.
-
-<details>
-<summary><strong>Run tests and package the desktop app</strong></summary>
-
-```sh
 npm run build
-cargo test --locked --manifest-path src-tauri/Cargo.toml
-cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-npx playwright install chromium
-npm test
+npm run tauri bundle -- --bundles nsis
 ```
 
-The native OCR test uses the generated email fixture and needs local OCR. For a desktop integration check, set the build environment variable `REDAN_TEST_DISPLAY=1` before starting `npm run tauri dev`. Debug builds then substitute the same fixture for monitor capture and isolate preferences in `.temp/preferences.json`. Unset the variable and rebuild to use live monitors. Browser tests select Edge on Windows and Playwright Chromium elsewhere. Set `BROWSER_CHANNEL` to override the installed browser channel.
-
-### Build and release
-
-Run `npm run tauri build -- --bundles nsis` for Windows, or substitute `dmg` on macOS or `deb` on Linux. Packages appear under `src-tauri/target/release/bundle`. The Windows executable can also run directly from `src-tauri/target/release/redan.exe`. Building and fetching dependencies can require internet access.
-
-The GitHub workflow runs editor checks and packages all three platforms. A pushed `v*` tag additionally generates SHA-256 checksums, signs build provenance through GitHub artifact attestations and creates a **draft** release. Review the draft before publishing. Platform certificate signing and Apple notarization require separate credentials and are not configured here.
+Find installers under `src-tauri/target/release/bundle`. The portable Windows executable is `src-tauri/target/release/redan.exe`. The tag workflow collects the packages, calculates SHA-256 checksums, and creates a draft release. Platform certificate signing and Apple notarization require separate credentials.
 
 </details>
 
 ## License and credits
 
-The compact editor layout draws on the design guidance in [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Icons are from [Lucide](https://lucide.dev/) under the [Lucide license](src-tauri/src/editor/LUCIDE-LICENSE). The compact editor layout draws on the design guidance in [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 Redan is released under the [GNU AGPL-3.0 license](LICENSE).

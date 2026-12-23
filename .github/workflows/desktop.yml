@@ -17,7 +17,7 @@ jobs:
         include:
           - os: windows-latest
             bundles: nsis
-          - os: macos-latest
+          - os: macos-15
             bundles: dmg
           - os: ubuntu-24.04
             bundles: deb
@@ -56,9 +56,22 @@ jobs:
         run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml native_ocr -- --ignored
       - run: npm run build
       - run: npm run tauri bundle -- --bundles ${{ matrix.bundles }}
+        if: runner.os != 'Linux'
+      - run: |
+          bash scripts/deb.sh
+          sudo apt-get --simulate install ./src-tauri/target/release/bundle/deb/*.deb
+        if: runner.os == 'Linux'
       - name: Verify the disk image
         if: runner.os == 'macOS'
-        run: hdiutil verify src-tauri/target/release/bundle/dmg/*.dmg
+        run: |
+          hdiutil verify src-tauri/target/release/bundle/dmg/*.dmg
+          mount="$RUNNER_TEMP/redan-dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" src-tauri/target/release/bundle/dmg/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Redan.app/Contents"
+          executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Info.plist")
+          test -x "$app/MacOS/$executable"
+          lipo -verify_arch arm64 "$app/MacOS/$executable"
       - uses: actions/upload-artifact@v4
         with:
           name: redan-${{ runner.os }}
