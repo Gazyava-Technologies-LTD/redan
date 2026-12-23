@@ -127,6 +127,8 @@ impl Render for Snip {
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, _| {
                 if e.keystroke.key == "escape" {
                     this.cancel()
+                } else if e.keystroke.key == "enter" {
+                    let _ = this.tx.try_send(Event::Load(this.display.pixels.clone()));
                 }
             }))
             .on_mouse_down(

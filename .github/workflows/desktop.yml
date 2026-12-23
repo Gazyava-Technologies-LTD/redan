@@ -74,7 +74,11 @@ jobs:
       - name: Capture a synthetic Wayland display via the portal
         if: runner.os == 'Linux'
         run: |
-          backend=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/$(jq -r .nodes.nixpkgs.locked.rev flake.lock)#xdg-desktop-portal-wlr)
+          nixpkgs="github:NixOS/nixpkgs/$(jq -r .nodes.nixpkgs.locked.rev flake.lock)"
+          backend=$(nix build --no-link --print-out-paths "$nixpkgs#xdg-desktop-portal-wlr")
+          compositor=$(nix build --no-link --print-out-paths "$nixpkgs#sway-unwrapped" | head -n1)
+          export PATH="$compositor/bin:$PATH"
+          sway --version
           XDPW="$backend/libexec/xdg-desktop-portal-wlr" dbus-run-session -- bash tests/wayland.sh
       - name: Test native clipboard export without XWayland
         if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('src-tauri/target/release/redan') != '' }}

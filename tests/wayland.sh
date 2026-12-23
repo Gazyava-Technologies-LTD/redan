@@ -27,8 +27,10 @@ sleep 1
 wireplumber &
 sleep 2
 if [[ $# == 0 ]]; then
-  "$XDPW" -l INFO &
+  "$XDPW" -l DEBUG &
+  backend_pid=$!
   sleep 2
+  kill -0 "$backend_pid"
   REDAN_HEADLESS_TEST=1 timeout 40 cargo test --release --locked --manifest-path src-tauri/Cargo.toml wayland_portal -- --ignored --nocapture
 else
   # Only use the synthetic sample on our private compositor. No Xwayland,

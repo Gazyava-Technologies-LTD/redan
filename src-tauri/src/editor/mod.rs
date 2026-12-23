@@ -123,6 +123,64 @@ impl Editor {
             zoom_scale: 1.,
         }
     }
+    #[cfg(feature = "preview")]
+    pub fn demo_state(&mut self, state: &str, cx: &mut Context<Self>) {
+        self.reset();
+        self.cfg = Settings::default();
+        match state {
+            "crop" => {
+                self.cfg.theme = "Gruvbox".into();
+                self.tool = "Crop".into();
+                self.pending = Some(Rect::new(84, 335, 836, 193));
+            }
+            "editor-light" => {
+                self.cfg.theme = "Light".into();
+                self.cfg.style = "Pill".into();
+            }
+            "redactions" => {
+                self.cfg.theme = "Catppuccin".into();
+                self.cfg.style = "Pill".into();
+                self.cfg.frame = true;
+                self.cfg.pad = 52;
+                self.cfg.bg = 5;
+                self.active = Some(0);
+            }
+            "settings" => {
+                self.draft = self.cfg.clone();
+                self.note.clear();
+                self.panel = "Settings".into();
+            }
+            _ => {}
+        }
+        self.refresh(cx);
+    }
+    #[cfg(feature = "preview")]
+    pub fn exercise(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        assert!(self.focus.is_focused(w));
+        let v = View {
+            x: 40.,
+            y: 60.,
+            z: 0.5,
+        };
+        self.command("Redact", w, cx);
+        self.down(point(px(50.), px(90.)), v);
+        self.up(point(px(140.), px(110.)), v, cx);
+        assert_eq!(
+            self.edits().masks.last().unwrap().r,
+            Rect::new(20, 60, 180, 40)
+        );
+        self.command("Undo", w, cx);
+        assert_eq!(self.edits().masks.len(), 3);
+        self.command("Redo", w, cx);
+        assert_eq!(self.edits().masks.len(), 4);
+        self.command("Crop", w, cx);
+        self.down(point(px(40.), px(60.)), v);
+        self.up(point(px(240.), px(210.)), v, cx);
+        self.command("Apply", w, cx);
+        assert_eq!(self.edits().crop, Rect::new(0, 0, 400, 300));
+        let (image, hits) = sample();
+        self.load(Arc::new(image), hits, true, None, cx);
+    }
     pub fn load(
         &mut self,
         image: Arc<RgbaImage>,
@@ -384,6 +442,7 @@ impl Editor {
                 }
             }
             "Settings" => {
+                self.note.clear();
                 self.panel = cmd.into();
                 self.draft = self.cfg.clone();
                 self.field.clear()

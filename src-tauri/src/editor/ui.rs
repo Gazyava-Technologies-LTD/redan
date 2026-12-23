@@ -381,6 +381,9 @@ impl Editor {
                 .child(format!("{} px", s.bleed))
                 .child(self.button("More bleed", "Plus", "", false, cx)),
         )
+        .when(!self.note.is_empty() && self.panel == "Settings", |ui| {
+            ui.child(div().text_color(rgb(p.accent)).child(self.note.clone()))
+        })
         .child(
             row()
                 .child(self.button("Quit", "", "Quit Redan", false, cx))
@@ -426,7 +429,15 @@ impl Render for Editor {
                 .border_b_1()
                 .border_color(rgb(p.line))
         };
-        let logo = || icon("RectangleHorizontal").text_color(rgb(p.accent));
+        let logo = |unit: f32| {
+            col().gap(px(unit)).children([6., 4.5, 6.].map(|len| {
+                div()
+                    .rounded(px(unit / 3.))
+                    .w(px(unit * len))
+                    .h(px(unit))
+                    .bg(rgb(p.accent))
+            }))
+        };
         let mut title = bar()
             .h(px(28.))
             .when(cfg!(target_os = "macos"), |b| b.pl(px(82.)))
@@ -435,7 +446,7 @@ impl Render for Editor {
                     .flex_1()
                     .gap(px(8.))
                     .h_full()
-                    .child(logo())
+                    .child(logo(2.))
                     .child(mono().child("Redan"))
                     .child(mono().text_color(rgb(p.muted)).child("/ editor"))
                     .on_mouse_down(MouseButton::Left, |ev, w, _| {
@@ -513,6 +524,16 @@ impl Render for Editor {
                         cx.notify()
                     }),
                 )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                        this.drag = Some(Drag::Pan(
+                            f32::from(e.position.x) - this.pan.0,
+                            f32::from(e.position.y) - this.pan.1,
+                        ));
+                        cx.notify()
+                    }),
+                )
                 .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                     this.change_zoom(if e.delta.pixel_delta(px(20.)).y > px(0.) {
                         1.1
@@ -521,6 +542,21 @@ impl Render for Editor {
                     });
                     cx.notify()
                 }));
+            for (i, m) in self.edits().masks.iter().enumerate() {
+                if !m.enabled && self.edits().visible(i, &self.cfg) {
+                    let rect = m.r.clip(r);
+                    canvas = canvas.child(
+                        div()
+                            .absolute()
+                            .left(px(v.x + rect.x as f32 * z))
+                            .top(px(v.y - 60. + rect.y as f32 * z))
+                            .w(px(rect.w as f32 * z))
+                            .h(px(rect.h as f32 * z))
+                            .border_1()
+                            .border_color(rgb(0xff574e)),
+                    );
+                }
+            }
             if let Some(rect) = self
                 .pending
                 .or_else(|| self.active.map(|i| self.edits().masks[i].r.clip(r)))
@@ -528,6 +564,24 @@ impl Render for Editor {
                 let x = v.x + rect.x as f32 * z;
                 let y = v.y - 60. + rect.y as f32 * z;
                 let (a, b) = (rect.w as f32 * z, rect.h as f32 * z);
+                if self.tool == "Crop" {
+                    for (sx, sy, w, h) in [
+                        (0., 0., aw, y),
+                        (0., y + b, aw, ah - y - b),
+                        (0., y, x, b),
+                        (x + a, y, aw - x - a, b),
+                    ] {
+                        canvas = canvas.child(
+                            div()
+                                .absolute()
+                                .left(px(sx))
+                                .top(px(sy))
+                                .w(px(w.max(0.)))
+                                .h(px(h.max(0.)))
+                                .bg(rgba(0x06081196)),
+                        );
+                    }
+                }
                 canvas = canvas.child(
                     div()
                         .absolute()
@@ -595,7 +649,7 @@ impl Render for Editor {
                     .border_1()
                     .border_color(rgb(p.line))
                     .bg(rgb(p.panel))
-                    .child(icon("ScanLine").size(px(22.)).text_color(rgb(p.accent))),
+                    .child(logo(3.5)),
             )
             .child(
                 col()
@@ -658,6 +712,13 @@ impl Render for Editor {
                 }
             }))
             .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(|this, _, _, cx| {
+                    this.drag = None;
+                    cx.notify()
+                }),
+            )
+            .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(move |this, e: &MouseUpEvent, _, cx| {
                     if this.drag.is_some() {
@@ -692,13 +753,7 @@ impl Render for Editor {
                 .justify_center()
                 .occlude();
             if self.panel == "Settings" {
-                shade = shade.child(self.settings(p, cx)).child(
-                    div()
-                        .absolute()
-                        .bottom(px(2.))
-                        .bg(rgb(p.panel))
-                        .child(self.note.clone()),
-                )
+                shade = shade.child(self.settings(p, cx))
             } else {
                 shade = shade
                     .on_mouse_down(

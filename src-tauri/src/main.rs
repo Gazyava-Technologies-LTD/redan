@@ -119,13 +119,26 @@ fn main() {
                 #[cfg(feature = "preview")]
                 if preview {
                     let h = show(cx, view, tx).await.unwrap();
-                    cx.background_executor()
-                        .timer(Duration::from_millis(1250))
-                        .await;
-                    h.update(cx, |_, w, _| {
-                        w.render_to_image().unwrap().save("preview.png").unwrap()
-                    })
-                    .unwrap();
+                    h.update(cx, |v, w, cx| v.exercise(w, cx)).unwrap();
+                    for state in [
+                        "editor-dark",
+                        "editor-light",
+                        "crop",
+                        "redactions",
+                        "settings",
+                    ] {
+                        h.update(cx, |v, _, cx| v.demo_state(state, cx)).unwrap();
+                        cx.background_executor()
+                            .timer(Duration::from_millis(550))
+                            .await;
+                        h.update(cx, |_, w, _| {
+                            w.render_to_image()
+                                .unwrap()
+                                .save(format!("{state}.png"))
+                                .unwrap()
+                        })
+                        .unwrap();
+                    }
                     cx.update(|cx| cx.quit());
                     return;
                 }
@@ -321,7 +334,17 @@ fn main() {
                                     v.cfg = next.clone();
                                     v.panel.clear();
                                     v.note = "Settings saved".into();
-                                    if !v.demo && cfg != next {
+                                    if !v.demo
+                                        && (cfg.email != next.email
+                                            || cfg.ipv4 != next.ipv4
+                                            || cfg.ipv6 != next.ipv6
+                                            || cfg.paths != next.paths
+                                            || cfg.cards != next.cards
+                                            || cfg.identifiers != next.identifiers
+                                            || cfg.bleed != next.bleed
+                                            || cfg.literals != next.literals
+                                            || cfg.patterns != next.patterns)
+                                    {
                                         generation += 1;
                                         v.busy = true;
                                         scan(tx.clone(), generation, v.image.clone(), true, next)
