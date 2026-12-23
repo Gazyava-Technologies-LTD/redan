@@ -71,7 +71,7 @@ jobs:
           app="$mount/Redan.app/Contents"
           executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Info.plist")
           test -x "$app/MacOS/$executable"
-          lipo -verify_arch arm64 "$app/MacOS/$executable"
+          lipo "$app/MacOS/$executable" -verify_arch arm64
       - uses: actions/upload-artifact@v4
         with:
           name: redan-${{ runner.os }}
