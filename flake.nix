@@ -1,7 +1,7 @@
 {
   description = "Redan screenshot editor for x86_64 Linux";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs = { nixpkgs, ... }:
     let
@@ -10,7 +10,7 @@
       ocr = pkgs.tesseract.override { enableLanguages = [ "eng" ]; };
       redan = pkgs.callPackage ./nix/source.nix {
         inherit ocr;
-        rustPlatform = pkgs.rustPackages_1_98.rustPlatform;
+        rustPlatform = pkgs.rustPackages_1_100.rustPlatform;
       };
     in {
       packages.${system} = {

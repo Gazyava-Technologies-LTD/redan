@@ -69,9 +69,6 @@ jobs:
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/deb/*.deb
 
-      - name: Test native clipboard export without XWayland
-        if: runner.os == 'Linux'
-        run: timeout 75 dbus-run-session -- bash tests/wayland.sh ./src-tauri/target/release/redan
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
         if: runner.os == 'Linux'
       - name: Capture a synthetic Wayland display via the portal
@@ -79,6 +76,9 @@ jobs:
         run: |
           backend=$(nix build --no-link --print-out-paths github:NixOS/nixpkgs/$(jq -r .nodes.nixpkgs.locked.rev flake.lock)#xdg-desktop-portal-wlr)
           XDPW="$backend/libexec/xdg-desktop-portal-wlr" dbus-run-session -- bash tests/wayland.sh
+      - name: Test native clipboard export without XWayland
+        if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('src-tauri/target/release/redan') != '' }}
+        run: timeout 75 dbus-run-session -- bash tests/wayland.sh ./src-tauri/target/release/redan
 
   release:
     needs: [package]

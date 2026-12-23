@@ -45,7 +45,10 @@ else
   done
   swaymsg -t get_tree -r | grep -E '"name" *: *"Redan"' >/dev/null
   sleep 3
-  wtype -M ctrl -k c -m ctrl
+  swaymsg '[title="^Redan$"] focus'
+  wtype -s 400 -k Return -s 400
+  sleep 1
+  swaymsg -t get_tree -r | jq '.. | objects | select(.name? == "Redan") | {name, focused, app_id}'
   for i in {1..40}; do
     if wl-paste --list-types 2>/dev/null | grep -qx 'image/png'; then break; fi
     sleep .25
