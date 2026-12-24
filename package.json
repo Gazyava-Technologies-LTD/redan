@@ -1,6 +1,6 @@
 {
   "name": "redan",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "scripts": {
     "dev": "cargo run --manifest-path src-tauri/Cargo.toml",
