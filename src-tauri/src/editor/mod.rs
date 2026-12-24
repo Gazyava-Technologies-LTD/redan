@@ -1,5 +1,7 @@
 mod icons;
 pub mod pixels;
+#[cfg(test)]
+mod tests;
 mod text;
 mod ui;
 use crate::{
@@ -225,14 +227,20 @@ impl Editor {
         self.refresh(cx);
     }
     pub fn rescan(&mut self, hits: Vec<Hit>, err: Option<String>, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.error = err.is_some();
+        if let Some(why) = err {
+            // Without new hits, the existing masks are the only cover for detected secrets.
+            self.note = why;
+            self.refresh(cx);
+            return;
+        }
         let mut e = self.edits().clone();
         e.masks.retain(|m| m.kind == "MANUAL");
         e.masks.extend(hits.into_iter().map(Mask::from));
         self.history = vec![e];
         self.index = 0;
-        self.busy = false;
-        self.error = err.is_some();
-        self.note = err.unwrap_or_else(|| "Local OCR".into());
+        self.note = "Local OCR".into();
         self.reset();
         self.refresh(cx);
     }

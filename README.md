@@ -85,7 +85,7 @@ Redan runs OCR locally and keeps the original image in memory for undo. It has n
 
 - **Export.** Redan overwrites enabled mask rectangles before compositing the frame. Pill uses an opaque base. Mosaic generates blocks independently of the covered pixels. Arrows, outlines, and disabled masks provide no protection. Saving re-encodes the flattened pixels as a PNG.
 - **Recognition.** The OCR provider and Rust detector keep recognized text local. The editor receives categories and pixel rectangles. Character positions within a word are estimates. Increase redaction bleed if proportional fonts leave edges exposed.
-- **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules rescans the capture and resets automatic mask positions and visibility. Manual edits and crops stay in place.
+- **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules rescans the capture and resets automatic mask positions and visibility. Manual edits and crops stay in place. If the rescan fails, existing masks and undo history are kept.
 - **Strict mode.** Candidates need at least 20 characters and 3.5 bits of Shannon entropy per character. UUIDs and 40-character hex IDs are exempt by default. Card numbers must pass a Luhn check.
 - **Storage.** Preferences, including blocklist entries and the destination folder, are stored in plaintext in `preferences.json` under the `app.redan.desktop` configuration directory. Avoid storing actual credentials there. Redan writes no temporary screenshots. OS swap, crash dumps, and third-party clipboard managers are outside its control.
 

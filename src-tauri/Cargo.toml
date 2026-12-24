@@ -37,6 +37,10 @@ tokio = { version = "1", features = ["macros", "sync", "time", "rt-multi-thread"
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Globalization", "Foundation_Collections", "Win32_System_WinRT"] }
 
+[dev-dependencies]
+gpui = { version = "0.3.0", features = ["test-support"] }
+gpui_platform = { version = "0.3.0", features = ["test-support"] }
+
 [profile.dev]
 debug = 0
 
