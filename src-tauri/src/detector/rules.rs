@@ -31,7 +31,7 @@ fn luhn(text: &str) -> bool {
 }
 pub fn provider() -> &'static Regex {
     re!(
-        r#"(?i)(?:(?:\b[s5]k[-‐‑–—]|[spr]k_(?:live|test)_|gh[pou5sr][_-]|g[i1l]thub[_-]pat[_-]|g[l1i]pat-|x[o0]x[bpa]-|A[Il1]za|SG\.)[^\s"'`,;:()\[\]{}<>]{4,}|(?:AK[I1l]A|A[S5][I1l]A)[\w]{16,})"#
+        r#"(?i)(?:(?:\b[s5]k[-‐‑–—]|[spr]k_(?:live|test)_|gh[pou5sr][_-]|g[i1l]thub[_-]pat[_-]|g[l1i]pat-|x[o0]x[bpa]-|A[Il1]za|SG\.)[^\s"'`,;:()\[\]{}<>]{4,}|\b[s5pr]k[_ ]{0,3}(?:[l1I|]{1,2}ive|test)[_ ]{0,3}[a-z0-9]{16,}|(?:AK[I1l]A|A[S5][I1l]A)[\w]{16,})"#
     )
 }
 // Recover numeric OCR confusions only inside structured, validated candidates.
@@ -45,6 +45,12 @@ pub fn numeric(text: &str) -> String {
             _ => c,
         })
         .collect()
+}
+/// Where a database URL starts in a word that ends before its host.
+pub fn database(word: &str) -> Option<usize> {
+    re!(r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):[^\s@]*$")
+        .find(word)
+        .map(|m| m.start())
 }
 pub fn continuation_prefix(text: &str) -> Option<&'static str> {
     if re!(r"(?i)(?:\b[s5]k-|gh[pousr]_|glpat-|github_pat_|xox[bpa]-|AIza|eyJ)[\w./+-]*$")
@@ -109,20 +115,21 @@ pub fn find(text: &str, s: &Settings, pem: &mut bool) -> Vec<Span> {
         "API KEY",
     );
     add(re!(r"eyJ[\w-]+\s*\.\s*eyJ[\w-]+\s*\.\s*[\w-]+"), "JWT");
+    add(re!(r#"eyJ[^\s"'`,;<>]{16,}"#), "JWT");
+    // Any scheme, because OCR misreads the name. Only an address with a login matches.
     add(
-        re!(
-            r#"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)://[^/\s@]*:[^/\s]+@[^\s"']+"#
-        ),
+        re!(r#"(?i)\b[a-z][a-z0-9+]*:{1,2}//[^/\s@]*:[^/\s]+@[^\s"']+"#),
         "URI",
     );
     if s.email {
         add(
-            re!(r"(?i)[\w.%+-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+"),
+            re!(r"(?i)[\w.%+|-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+"),
             "EMAIL",
         )
     }
-    for c in re!(r"(?i)\b(?:Authorization\s*:\s*)?(?:Bearer|Basic)\s+([a-z0-9_./+=~-]+)")
-        .captures_iter(text)
+    for c in
+        re!(r#"(?i)\b(?:Authorization\s*:\s*)?(?:Bearer|Basic)\s+([a-z0-9_./+=~-][^\s"'`,;<>]*)"#)
+            .captures_iter(text)
     {
         out.push((c.get(1).unwrap().range(), "AUTH"))
     }

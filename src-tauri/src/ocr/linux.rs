@@ -14,10 +14,20 @@ impl OcrProvider for Local {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| "Install Tesseract and English language data to scan locally")?;
+        // Tesseract breaks words apart at screen text sizes, so enlarge everything up to a
+        // full 1440p screen. Larger captures are slow, and usually have larger text.
+        let mut gray = image::imageops::grayscale(image);
+        let (w, h) = gray.dimensions();
+        let small = w as u64 * h as u64 <= 2560 * 1440;
+        let scale = if small { 2 } else { 1 };
+        if small {
+            let smooth = image::imageops::FilterType::CatmullRom;
+            gray = image::imageops::resize(&gray, w * scale, h * scale, smooth);
+        }
         // Stream a PGM to stdin. No temporary screenshot is created.
         let mut input = child.stdin.take().unwrap();
-        let sent = writeln!(input, "P5\n{} {}\n255", image.width(), image.height())
-            .and_then(|_| input.write_all(&image::imageops::grayscale(image)));
+        let sent = writeln!(input, "P5\n{} {}\n255", gray.width(), gray.height())
+            .and_then(|_| input.write_all(&gray));
         drop(input);
         let out = child
             .wait_with_output()
@@ -35,7 +45,10 @@ impl OcrProvider for Local {
                 lines.push(vec![])
             }
             if c[0] == "5" && !c[11].is_empty() {
-                let num = |i: usize| c[i].parse::<f32>().map_err(|_| "Invalid OCR output");
+                let num = |i: usize| {
+                    let pixels = c[i].parse::<f32>().map_err(|_| "Invalid OCR output")?;
+                    Ok::<_, &str>(pixels / scale as f32)
+                };
                 lines.last_mut().ok_or("Missing line")?.push(Word {
                     text: c[11].to_owned(),
                     x: num(6)?,

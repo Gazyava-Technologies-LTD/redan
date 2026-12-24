@@ -105,12 +105,91 @@ pub struct Hit {
 }
 type Span = (Range<usize>, &'static str);
 type Offsets<'a> = Vec<(Range<usize>, &'a Word)>;
+/// Narrowest gap that is always a space, in average character widths. OCR also splits
+/// one value into words at gaps up to this wide, mostly next to punctuation.
+const SPACE: f32 = 1.05;
+/// Average character width of a line.
+fn pitch(words: &[Word]) -> f32 {
+    let mut each: Vec<_> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            // A box that runs into the next word is wider than its text.
+            let room = words.get(i + 1).map_or(0., |next| next.x - w.x);
+            let width = if room > 0. {
+                w.width.min(room)
+            } else {
+                w.width
+            };
+            let count = w.text.chars().count();
+            (width / count as f32, count)
+        })
+        .collect();
+    each.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = each.iter().map(|(_, n)| n).sum::<usize>() / 2;
+    let mut seen = 0;
+    each.iter()
+        .find(|(_, n)| {
+            seen += n;
+            seen > half
+        })
+        .map_or(0., |(width, _)| *width)
+}
+/// Drops empty words and trims boxes that Tesseract stretched over the words after them,
+/// because positions inside a word are worked out from its width.
+fn tidy(words: &OcrLine) -> OcrLine {
+    let mut words: OcrLine = words
+        .iter()
+        .filter(|w| !w.text.is_empty())
+        .cloned()
+        .collect();
+    let pitch = pitch(&words);
+    for i in 1..words.len() {
+        let next = words[i].x;
+        let w = &mut words[i - 1];
+        let room = next - w.x;
+        if room > 0. && w.width - room > pitch * 0.5 {
+            let expected = w.text.chars().count() as f32 * pitch;
+            w.width = expected.max(room - pitch * SPACE).min(room);
+        }
+    }
+    words
+}
+/// The line without the gaps that OCR may have put inside a value, and the original offset
+/// of each byte. `None` when there are no such gaps.
+fn mend(text: &str, offsets: &Offsets, pitch: f32) -> Option<(String, Vec<usize>)> {
+    let joint = |c: char| ".@:/_-+=%".contains(c);
+    let (mut out, mut origin) = (String::new(), vec![]);
+    let mut previous: Option<&Word> = None;
+    for (range, w) in offsets {
+        // The password in a URL can hold any character, so join letters there too.
+        let url = out.rsplit(' ').next().is_some_and(|t| t.contains("://"));
+        let split = previous.is_some_and(|p| {
+            let gap = w.x - p.x - p.width;
+            gap >= -pitch
+                && gap < pitch * SPACE
+                && (url || p.text.ends_with(joint) || w.text.starts_with(joint))
+        });
+        let start = match origin.last() {
+            Some(last) if !split => last + 1,
+            _ => range.start,
+        };
+        out.push_str(&text[start..range.end]);
+        origin.extend(start..range.end);
+        previous = Some(w);
+    }
+    (out.len() < text.len()).then_some((out, origin))
+}
+/// Turns a non-empty range of mended text back into a range of the original line.
+fn restore(origin: &[usize], range: Range<usize>) -> Range<usize> {
+    origin[range.start]..origin[range.end - 1] + 1
+}
 /// Joins the words of a line, keeping the byte range each one occupies.
 fn join(words: &OcrLine) -> (String, Offsets<'_>) {
     let mut text = String::new();
     let mut offsets = vec![];
     let mut previous: Option<&Word> = None;
-    for w in words.iter().filter(|w| !w.text.is_empty()) {
+    for w in words {
         // Do not insert whitespace in a token split by the OCR engine.
         if previous.is_some_and(|prior| {
             let gap = w.x - prior.x - prior.width;
@@ -175,10 +254,25 @@ pub fn find(lines: &[OcrLine], term: &str, bleed: u32) -> Vec<Hit> {
         return vec![];
     };
     let mut out = vec![];
-    for (text, offsets) in lines.iter().map(join) {
+    for words in lines.iter().map(tidy) {
+        let (text, offsets) = join(&words);
+        let mut found: Vec<_> = re.find_iter(&text).map(|m| m.range()).collect();
+        if let Some((mended, origin)) = mend(&text, &offsets, pitch(&words)) {
+            for m in re.find_iter(&mended) {
+                let range = restore(&origin, m.range());
+                if !found
+                    .iter()
+                    .any(|f| f.start < range.end && f.end > range.start)
+                {
+                    found.push(range)
+                }
+            }
+            found.sort_by_key(|r| r.start);
+        }
         out.extend(
-            re.find_iter(&text)
-                .filter_map(|m| boxed(&text, &offsets, &m.range(), "MATCH", bleed)),
+            found
+                .iter()
+                .filter_map(|r| boxed(&text, &offsets, r, "MATCH", bleed)),
         )
     }
     out
@@ -233,12 +327,20 @@ impl<'a> Detector<'a> {
         let mut values = vec![];
         let mut pem = false;
         let mut wrap: Option<(&Word, &str, bool)> = None;
-        for words in lines {
+        let lines: Vec<_> = lines.iter().map(tidy).collect();
+        for words in &lines {
             let (text, offsets) = join(words);
             if text.is_empty() {
                 continue;
             }
+            let pitch = pitch(words);
+            let mended = mend(&text, &offsets, pitch);
+            let was_pem = pem;
             let mut spans = rules::find(&text, self.settings, &mut pem);
+            if let Some((mended, origin)) = &mended {
+                let found = rules::find(mended, self.settings, &mut { was_pem });
+                spans.extend(found.into_iter().map(|(r, k)| (restore(origin, r), k)));
+            }
             // Retry only provider keys across short OCR word gaps. Replacing
             // each gap by a single byte keeps the original word coordinates.
             let mut joined = None;
@@ -262,7 +364,44 @@ impl<'a> Detector<'a> {
                 }
             }
             for re in &self.custom {
-                spans.extend(re.find_iter(&text).map(|m| (m.range(), "CUSTOM")))
+                spans.extend(re.find_iter(&text).map(|m| (m.range(), "CUSTOM")));
+                if let Some((mended, origin)) = &mended {
+                    let found = re.find_iter(mended);
+                    spans.extend(found.map(|m| (restore(origin, m.range()), "CUSTOM")))
+                }
+            }
+            // Windows OCR can skip the login in a database URL and return only its two ends.
+            for (i, pair) in offsets.windows(2).enumerate() {
+                let ((a, left), (b, right)) = (&pair[0], &pair[1]);
+                if right.x - left.x - left.width < pitch * 3.
+                    || !right.text.contains(['.', ':', '/', '@'])
+                {
+                    continue;
+                }
+                if let Some(start) = rules::database(&left.text) {
+                    let rest = offsets[i + 1..].windows(2);
+                    let end = rest
+                        .take_while(|p| p[1].1.x - p[0].1.x - p[0].1.width < pitch * SPACE)
+                        .last()
+                        .map_or(b.end, |p| p[1].0.end);
+                    spans.push((a.start + start..end, "URI"))
+                }
+            }
+            // A credential may also be split between letters, where the gap alone does not
+            // tell. Prose is mostly lowercase, so take only words that look like a fragment.
+            for (range, kind) in &mut spans {
+                if !matches!(*kind, "AUTH" | "JWT" | "API KEY" | "URI") {
+                    continue;
+                }
+                for pair in offsets.windows(2) {
+                    let ((a, left), (b, right)) = (&pair[0], &pair[1]);
+                    if a.end == range.end
+                        && right.x - left.x - left.width < pitch * SPACE
+                        && !right.text.chars().all(|c| c.is_lowercase())
+                    {
+                        range.end = b.end
+                    }
+                }
             }
             // Geometrically adjacent wrapped rows get independent boxes.
             // A terminating quote, unrelated paragraph or new assignment stops the run.
@@ -306,7 +445,15 @@ impl<'a> Detector<'a> {
                 }
                 merged.push((r, k))
             }
-            let strict = rules::entropy(&text, self.settings.identifiers);
+            let ids = self.settings.identifiers;
+            let mut strict = rules::entropy(&text, ids);
+            if let Some((mended, origin)) = &mended {
+                for (range, kind) in rules::entropy(mended, ids) {
+                    let range = restore(origin, range);
+                    strict.retain(|(r, _)| r.end <= range.start || r.start >= range.end);
+                    strict.push((range, kind))
+                }
+            }
             for (range, kind) in merged.iter().chain(strict.iter().filter(|(r, _)| {
                 !merged
                     .iter()

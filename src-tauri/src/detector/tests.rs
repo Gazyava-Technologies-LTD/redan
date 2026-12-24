@@ -41,6 +41,169 @@ fn fragments() {
     ]]);
     assert_eq!((h.len(), h[0].x, h[0].width), (1, -3, 148));
 }
+/// Lays words out on one line, each after a gap in characters.
+fn split(words: &[(&str, f32)]) -> OcrLine {
+    let mut x = 0.;
+    words
+        .iter()
+        .map(|(s, gap)| {
+            let w = word(s, x + gap * 10.);
+            x = w.x + w.width;
+            w
+        })
+        .collect()
+}
+#[test]
+fn values_split_by_ocr_are_covered_whole() {
+    // Word breaks and gaps as Tesseract reports them. The first word is not part of the value.
+    let cases: [(&[(&str, f32)], &str); 10] = [
+        (
+            &[("to", 0.), ("maya.", 1.3), ("Lindqvist@orbit.dev", 0.5)],
+            "EMAIL",
+        ),
+        (
+            &[
+                ("to", 0.),
+                ("maya", 1.3),
+                (".lindqvist", 0.7),
+                ("@orbit", 0.6),
+                (".dev", 0.9),
+            ],
+            "EMAIL",
+        ),
+        (
+            &[
+                ("db", 0.),
+                ("postgres:", 1.3),
+                ("//admin:hunter2pass@db", 0.8),
+                (".orbit.dev", 0.7),
+            ],
+            "URI",
+        ),
+        (
+            &[
+                ("db", 0.),
+                ("postgres://admin:hunter", 1.3),
+                ("2pass@db.orbit.dev", 0.7),
+            ],
+            "URI",
+        ),
+        (
+            &[
+                ("db", 0.),
+                ("Pedis:", 1.3),
+                ("//:s3cr3tpw@10.0.4.17:", 0.6),
+                ("6379/0", 0.6),
+            ],
+            "URI",
+        ),
+        (
+            &[
+                ("x", 0.),
+                ("eyJhbGciOi.eyJzdWIiOi.", 1.3),
+                ("dBj", 0.5),
+                ("ftJeZ4C", 0.6),
+            ],
+            "JWT",
+        ),
+        (
+            &[("x", 0.), ("eyJhbGci|i.eyJzdWIiOi.dBj}tJeZ4C", 1.3)],
+            "JWT",
+        ),
+        (
+            &[("x", 0.), ("sk_live", 1.3), ("51HxQ2mKz8VbNcRt4LpW", 0.1)],
+            "API KEY",
+        ),
+        (
+            &[("x", 0.), ("ghp_x7Kd92LmQp4RtVw8", 1.3), ("1ZsYb3Nc", 0.6)],
+            "API KEY",
+        ),
+        (&[("ip", 0.), ("192.168.", 1.3), ("14.27", 0.6)], "IP"),
+    ];
+    for (words, kind) in cases {
+        let mut line = split(words);
+        let end = line.last().map_or(0., |w| w.x + w.width) as i32;
+        line.push(word("next", end as f32 + 13.));
+        let hits = Detector::new(&Settings::default()).unwrap().scan(&[line]);
+        assert_eq!(hits.len(), 1, "{words:?} {hits:?}");
+        let h = &hits[0];
+        let start = words[0].0.len() as i32 * 10 + 13;
+        assert_eq!(
+            (h.kind, h.x, h.x + h.width),
+            (kind, start - 3, end + 3),
+            "{words:?}"
+        );
+    }
+}
+#[test]
+fn words_near_an_address_stay_visible() {
+    let line = split(&[
+        ("Done.", 0.),
+        ("bob@corp.io", 1.4),
+        ("or", 1.2),
+        ("-", 1.5),
+        ("amy@corp.io", 1.5),
+        ("now", 1.2),
+    ]);
+    let hits = Detector::new(&Settings::default()).unwrap().scan(&[line]);
+    let boxes: Vec<_> = hits.iter().map(|h| (h.x, h.width)).collect();
+    assert_eq!(boxes, [(61, 116), (243, 116)]);
+}
+#[test]
+fn boxes_stretched_over_the_next_word() {
+    // Tesseract sometimes reports the first word as wide as the rest of the line.
+    let line = vec![
+        Word {
+            width: 400.,
+            ..word("URL=postgres:", 0.)
+        },
+        word("//admin:", 136.),
+        word("hunter2@db.dev", 222.),
+    ];
+    let hits = Detector::new(&Settings::default()).unwrap().scan(&[line]);
+    assert_eq!(hits.len(), 1);
+    assert!((37..=42).contains(&hits[0].x), "{hits:?}");
+    assert_eq!(hits[0].x + hits[0].width, 365);
+}
+#[test]
+fn database_login_that_ocr_skipped() {
+    // What Windows OCR returned for postgres://admin:hunter2pass@db.orbit.dev:5432/app.
+    let at = |text: &str, x, width| Word {
+        width,
+        ..word(text, x)
+    };
+    let mut line = vec![
+        at("db", 20.5, 15.),
+        at("postgres:", 45.5, 72.),
+        at(".orbit.", 308.5, 53.),
+        at("dev:5432/app", 365.5, 99.),
+        at("0k", 474.5, 15.5),
+    ];
+    let hits = Detector::new(&Settings::default())
+        .unwrap()
+        .scan(&[line.clone()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!((hits[0].kind, hits[0].x, hits[0].width), ("URI", 42, 426));
+    // A name and a value in separate columns are not a URL.
+    line[2].text = "running".into();
+    line.truncate(3);
+    assert!(Detector::new(&Settings::default())
+        .unwrap()
+        .scan(&[line])
+        .is_empty());
+}
+#[test]
+fn custom_terms_split_by_ocr() {
+    let lines = [split(&[("to", 0.), ("maya.", 1.3), ("lindqvist", 0.6)])];
+    let s = Settings {
+        literals: "maya.lindqvist".into(),
+        ..Default::default()
+    };
+    let hits = Detector::new(&s).unwrap().scan(&lines);
+    assert_eq!((hits.len(), hits[0].kind), (1, "CUSTOM"));
+    let hits = find(&lines, "maya.lindqvist", 0);
+    assert_eq!((hits.len(), hits[0].x, hits[0].width), (1, 33, 146));
+}
 #[test]
 fn cards() {
     assert!(scan("4111 1111 1111 1112").is_empty());
