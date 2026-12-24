@@ -57,6 +57,11 @@ rustPlatform.buildRustPackage {
     pipewire gst_all_1.gstreamer gst_all_1.gst-plugins-base
   ];
 
+  # nixpkgs asks for a system AWS-LC. Build the version that Cargo.lock pins instead.
+  preBuild = ''
+    export AWS_LC_SYS_USE_SYSTEM=0
+  '';
+
   postInstall = ''
     mkdir -p "$out/share/applications"
     cp ${desktop}/share/applications/Redan.desktop "$out/share/applications/"
