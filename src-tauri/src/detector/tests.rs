@@ -265,6 +265,116 @@ fn logins_are_covered_whole() {
     }
 }
 #[test]
+fn misread_pieces_of_logins_are_covered() {
+    let unread = "\u{fffd}".repeat(12);
+    let key: &[_] = &[("DCMPB5U4MOS7AF5R2FQUOSBEGZGSYEBA", 0.)];
+    type Row<'a> = &'a [(&'a str, f32)];
+    let rows: [(Row, Row); 6] = [
+        (
+            &[("amy@j@example.com", 0.), ("I", 0.4), (&unread, 0.4)],
+            &[("DCMPB5U4MOS7AF5R2FQUOSBEGZGSYEB/", 0.)],
+        ),
+        // The separator became a part of the password, which is in pieces.
+        (
+            &[
+                ("amy.vale@example.com", 0.),
+                ("lm%", 0.5),
+                ("wqewTcQfM", 0.4),
+            ],
+            key,
+        ),
+        // Nothing here looks like a password, but there is a key below.
+        (
+            &[("amy.vale@example.com", 0.), ("mwqew", 0.9), ("tcq", 2.)],
+            key,
+        ),
+        (&[("amy.vale@example.com", 0.), (&unread, 0.6)], key),
+        // A letter of the key was misread, in a word of its own and inside a word.
+        (
+            &[("amy.vale@example.com|M%wqewT", 0.)],
+            &[("DCMPB5U4MOS7AF5R2FQU", 0.), ("]j2SBEGZGSYEBA", 0.4)],
+        ),
+        (
+            &[("amy.vale@example.com|M%wqewT", 0.)],
+            &[("DCMPB5U4MOS7AF5R2FQU]2SBEGZGSYEBA", 0.)],
+        ),
+    ];
+    for (login, key) in rows {
+        let rows = [split(login), split(key)];
+        let whole: Vec<_> = rows.iter().map(|r| Some((0, width(r)))).collect();
+        assert_eq!(covered(&rows, &Settings::default()), whole, "{login:?}");
+    }
+    let tail = [split(&[("K7g|DCMPB5U4MOS7AF5R2FQUOSBEGZGSYEBA", 0.)])];
+    let whole = Some((0, width(&tail[0])));
+    assert_eq!(covered(&tail, &Settings::default()), [whole]);
+}
+/// Rows of Windows OCR output for made-up logins in 16 px monospaced text, as word@start-end.
+/// `?` stands for text that could not be read.
+#[test]
+fn logins_as_windows_ocr_returns_them() {
+    let line = |row: &str, y: f32| -> OcrLine {
+        row.split("  ")
+            .map(|w| {
+                let (text, place) = w.rsplit_once('@').unwrap();
+                let (from, to) = place.split_once('-').unwrap();
+                let (x, end): (f32, f32) = (from.parse().unwrap(), to.parse().unwrap());
+                let unread = text.chars().all(|c| c == '?');
+                Word {
+                    text: text.replace('?', if unread { "\u{fffd}" } else { "?" }),
+                    x,
+                    y,
+                    width: end - x,
+                    height: if text == "us" { 8. } else { 17. },
+                }
+            })
+            .collect()
+    };
+    let key = "YUF31S4205ZBWFSDDVW6JZ04S2EWLAXH@548-855";
+    for (login, key) in [
+        ("quennet_wickelt@mail.example.com@548-856  I@860-862  Q?@867-884", "HFv%t%yN2ipar@549-669  rNx@666-692  I@696-698"),
+        ("pe@549-566  I@569-576  lam@578-605  .@609-612  sandor9r@mai@616-730  I@732-740  .@744-746  examp@750-797  le@800-816  .@820-823  com@827-855  I@859-862  v%?a?EDVPK9Ad@865-988", "hR$l@549-582  HE3SQZ3A01HDSTW2XIXPLWRMODHOKEJL@588-893"),
+        ("tessa_har@549-633  row7g@mai@636-720  I.@722-737  examp@740-787  le.com@790-845  I@850-852  @%c2QimY%cT2bZ@856-990", "I@570-574  YUF31S4205ZBWFSDDVW6JZ04S2EWLAXH@577-884"),
+        ("quennel@548-614  .@618-622  tarn3s@mail@626-730  .@734-737  examp@740-787  le@790-806  .@810-814  com@818-845  I@850-852  ????????@855-930  08s$*k@932-989", "IOZ12FBSY46RYOPEIESC4LD21TW/70GJW@552-865"),
+        ("sorre@549-595  finchlu@exampl@616-745  le.@742-766  net@770-796  I@802-804  @c19C5FnhFvaa%JXv@808-970  I@974-976  U@981-989", key),
+        ("or@548-566  •rin_sandor8t@mai@564-720  I.@722-737  examp@740-787  le@790-806  .@810-814  com@818-845  I@850-852  ??????????????@855-990", key),
+        ("j@548-555  unip_qui@558-634  114s@mail.examp@636-778  le@780-797  .@801-804  com@808-836  I@840-842  ????????@847-931  B$j%W@933-980  I@984-986", key),
+        ("tessa_crest3c@mail.examp@549-778  le.com@780-836  I@840-842  tRvE$p$ZB7freG#@847-989", "us@549-566  15ESCTALA16A54W7LN7M75V626M7VD3TB@571-884"),
+        ("??????????????????????????????????@548-875", "UHllGODRJlT2W5SGMGGRKZAVJP3KSTXJ@549-853"),
+        ("brisa_finch70@examp•@549-735  le@732-749  .@753-756  net@760-787  121E#udsZ6MwrvnYht@792-960  I@964-966  QG@971-989", "$KNz@549-586  I@590-592  MMAQ6LWTPHLBBPCETY7GDW/TJJASWNA3@596-904"),
+        ("doviefinch9z@mait.example.@548-795  com@800-827  |@831-833  6!@838-852  ?iwFL9m5j@858-940  9dj@944-969  I@976-978  S@982-990", key),
+        ("so@549-566  r@570-576  retvale2c@example.net@580-778  186w$M5q@783-855  !@860-862  zlu04A%r@867-943  KOZ@963-991", key),
+        ("pellam_wicke4k@examp1@549-745  le@742-758  .@762-766  org@770-796  I@802-804  fPht1$s1*@808-892  blBqB@894-941  DVSP@952-989", key),
+        ("orrin@548-595  .@600-602  finch7u@example.@607-756  com@761-788  I@792-795  ??????????????@799-923  !@927-930  I@937-940", key),
+        ("orrinquill@548-608  ???????????????????????@610-872", key),
+        ("?????????????????????????????????@547-866  lel@868-885", key),
+        ("j@549-554  unip_vale3h@mait.example.@559-795  com@800-827  ???????????????@830-991", key),
+        ("orrinvate4s@exampte.net@548-768  I@773-776  !@782-786  kEA@790-817  !%bXKOX%x$*@822-922  I@928-930  Q3DKIF@934-990", key),
+        ("haldensando@549-653  r4p@mail.example.com@656-846  I@850-852  FAs@858-884  AVFZBXR%6Zc@886-990  I@994-997", key),
+    ] {
+        let lines = [
+            line("Product@548-610", 28.),
+            line(login, 50.),
+            line(key, 75.),
+            line("Paid@548-580  yesterday@590-675", 120.),
+        ];
+        // OCR does not always list rows from top to bottom.
+        for order in [[0, 1, 2, 3], [0, 2, 1, 3], [1, 0, 3, 2]] {
+        let hits = Detector::new(&Settings::default()).unwrap().scan(&order.map(|i| lines[i].clone()));
+        let hits: Vec<_> = hits.iter().filter(|h| !h.strict).collect();
+        for (row, words) in [(50, &lines[1]), (75, &lines[2])] {
+            let end = words.last().map_or(0., |w| w.x + w.width) as i32;
+            let on = |x: i32| {
+                hits.iter()
+                    .any(|h| h.y < row && h.y + h.height > row && (h.x..h.x + h.width).contains(&x))
+            };
+            let open = (549..end).filter(|&x| !on(x)).count();
+            assert_eq!(open, 0, "{login} {key} {hits:?}");
+        }
+        assert!(hits.iter().all(|h| (40..90).contains(&h.y)), "{login}");
+        }
+    }
+}
+#[test]
 fn logins_without_a_key() {
     for text in [
         "bob@corp.io:hunter2",

@@ -88,7 +88,8 @@ pub fn continuation(text: &str, explicit: bool) -> Option<Range<usize>> {
     Some(m.range())
 }
 fn email() -> &'static Regex {
-    re!(r"(?i)[\w.%+|-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+")
+    // OCR can turn an l into a bullet.
+    re!(r"(?i)[\w.%+|•-]+\s*@\s*[\w•-]+(?:\s*\.\s*[\w•-]+)+")
 }
 /// Every email address on a line, also read without the gaps that OCR adds.
 pub fn addresses(text: &str, mended: Option<&(String, Vec<usize>)>) -> Vec<Range<usize>> {

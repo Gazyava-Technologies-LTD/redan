@@ -141,20 +141,31 @@ pub fn fill<E>(
                 break;
             }
         }
-        if best.0 < area.width as f32 * 0.4 && area.width >= area.height * 6 {
-            let count = (area.width as f32 / area.height as f32 * 1.6) as usize;
-            best.1 = vec![vec![Word {
-                text: UNREAD.to_string().repeat(count.max(1)),
-                x: area.x as f32,
-                y: area.y as f32,
-                width: area.width as f32,
-                height: area.height as f32,
-            }]];
+        if best.0 < area.width as f32 * 0.4 {
+            best.1 = vec![];
         }
         for line in best.1 {
             insert(lines, line);
         }
     }
+    // What is still missing, either whole rows or a part of a row with an address.
+    for area in find(image, lines) {
+        let count = (area.width as f32 / area.height as f32 * 1.6) as usize;
+        let word = vec![Word {
+            text: UNREAD.to_string().repeat(count.max(1)),
+            x: area.x as f32,
+            y: area.y as f32,
+            width: area.width as f32,
+            height: area.height as f32,
+        }];
+        let after_address = lines
+            .iter()
+            .any(|l| l.iter().any(|w| w.text.contains('@')) && beside(l, &word));
+        if after_address || area.width >= area.height * 6 {
+            insert(lines, word);
+        }
+    }
+    rejoin(lines);
     for line in lines.iter_mut() {
         underscores(image, line);
     }
@@ -203,35 +214,49 @@ fn underscores(image: &GrayImage, line: &mut OcrLine) {
         line.insert(i, word);
     }
 }
+fn bounds(line: &[Word]) -> (f32, f32, f32, f32) {
+    line.iter().fold(
+        (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
+        |(l, t, r, b), w| {
+            (
+                l.min(w.x),
+                t.min(w.y),
+                r.max(w.x + w.width),
+                b.max(w.y + w.height),
+            )
+        },
+    )
+}
+/// Whether two pieces are next to each other on one row.
+fn beside(one: &[Word], other: &[Word]) -> bool {
+    if one.is_empty() || other.is_empty() {
+        return false;
+    }
+    let ((l, t, r, b), (l2, t2, r2, b2)) = (bounds(one), bounds(other));
+    let (tall, short) = ((b - t).max(b2 - t2), (b - t).min(b2 - t2));
+    b.min(b2) - t.max(t2) > short * 0.6 && tall < short * 2.2 && l.max(l2) - r.min(r2) < tall
+}
+/// Joins rows that the engine returned in pieces.
+fn rejoin(lines: &mut Vec<OcrLine>) {
+    let mut i = 0;
+    while i < lines.len() {
+        match (i + 1..lines.len()).find(|&j| beside(&lines[i], &lines[j])) {
+            Some(j) => {
+                let piece = lines.remove(j);
+                lines[i].extend(piece);
+                lines[i].sort_by(|a, b| a.x.total_cmp(&b.x));
+            }
+            None => i += 1,
+        }
+    }
+}
 /// Adds words to the row they are on, or as a new line above the next one in the column.
 fn insert(lines: &mut Vec<OcrLine>, words: OcrLine) {
-    let bounds = |line: &OcrLine| {
-        line.iter().fold(
-            (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
-            |(l, t, r, b), w| {
-                (
-                    l.min(w.x),
-                    t.min(w.y),
-                    r.max(w.x + w.width),
-                    b.max(w.y + w.height),
-                )
-            },
-        )
-    };
     if words.is_empty() {
         return;
     }
     let (l, t, r, b) = bounds(&words);
-    let row = lines
-        .iter_mut()
-        .filter(|line| !line.is_empty())
-        .find(|line| {
-            let (l2, t2, r2, b2) = bounds(line);
-            let (tall, short) = ((b - t).max(b2 - t2), (b - t).min(b2 - t2));
-            b.min(b2) - t.max(t2) > short * 0.6
-                && tall < short * 2.2
-                && l.max(l2) - r.min(r2) < tall
-        });
+    let row = lines.iter_mut().find(|line| beside(line, &words));
     if let Some(row) = row {
         row.extend(words);
         row.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -324,6 +349,22 @@ mod tests {
         .unwrap();
         let row = lines.iter().find(|l| l[0].text == "bbbbbbbbbb").unwrap();
         assert_eq!(row.len(), 2, "{row:?}");
+    }
+    #[test]
+    fn rows_in_pieces_are_joined() {
+        let mut lines = vec![
+            vec![word("aaaa", 20., 20.)],
+            vec![word("bbbb", 20., 42.)],
+            vec![word("cccc", 56., 20.)],
+            // Another column.
+            vec![word("dddd", 120., 20.)],
+        ];
+        rejoin(&mut lines);
+        let texts: Vec<Vec<_>> = lines
+            .iter()
+            .map(|l| l.iter().map(|w| w.text.as_str()).collect())
+            .collect();
+        assert_eq!(texts, [vec!["aaaa", "cccc"], vec!["bbbb"], vec!["dddd"]]);
     }
     #[test]
     fn underscores_between_words() {

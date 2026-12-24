@@ -14,7 +14,7 @@ const HOLE: f32 = 3.;
 /// Longest text that OCR may leave out of a login.
 const LONGEST: f32 = 24.;
 
-fn separator(word: &str) -> bool {
+pub fn separator(word: &str) -> bool {
     matches!(word, "|" | "I" | "l" | "1" | "¦")
 }
 fn symbol(c: char) -> bool {
@@ -26,6 +26,12 @@ fn odd(text: &str) -> bool {
         || text.chars().count() >= 3
             && text.chars().any(char::is_alphabetic)
             && text.chars().any(|c| c.is_ascii_digit() || symbol(c))
+}
+/// Capitals after lowercase letters, which no word and no domain has.
+fn mixed(text: &str) -> bool {
+    text.chars()
+        .zip(text.chars().skip(1))
+        .any(|(a, b)| a.is_lowercase() && b.is_uppercase())
 }
 /// A symbol between letters, as in a piece of a password.
 fn broken(text: &str) -> bool {
@@ -49,6 +55,14 @@ fn random(text: &str) -> bool {
         && classes.windows(2).filter(|p| p[0] != p[1]).count()
             >= if text.contains(symbol) { 4 } else { 5 }
 }
+/// Text that is surely not a word right after an address, where a password would be.
+fn password(text: &str) -> bool {
+    text.contains(UNREAD) || random(text) || broken(text) || text.len() >= 8 && odd(text)
+}
+/// Not a lowercase word, so it can be a piece of a key.
+fn fragment(text: &str) -> bool {
+    text.chars().any(char::is_alphanumeric) && !text.chars().all(char::is_lowercase)
+}
 /// Part of a 2FA key. OCR reads some of its letters as digits, and I as l.
 fn keylike(text: &str) -> bool {
     !text.is_empty()
@@ -60,6 +74,7 @@ fn keylike(text: &str) -> bool {
 fn key(text: &str, shortest: usize) -> bool {
     // One or two letters may be misread in a long key.
     let strays = if text.len() >= 20 { 2 } else { 0 };
+    let slashes = usize::from(text.len() >= 28);
     let count = |f: fn(char) -> bool| text.chars().filter(|&c| f(c)).count();
     let upper = count(|c| c.is_ascii_uppercase());
     let mut distinct: Vec<_> = text.chars().collect();
@@ -67,9 +82,11 @@ fn key(text: &str, shortest: usize) -> bool {
     distinct.dedup();
     text.len() >= shortest
         && text.is_ascii()
-        && count(|c| c.is_ascii_lowercase()) <= strays.max(count(|c| c == 'l').min(2))
-        && count(|c| !c.is_ascii_alphanumeric()) == 0
-        && count(|c| c.is_ascii_digit()) >= 2
+        && count(|c| c.is_ascii_lowercase() && c != 'l') <= strays
+        && count(|c| c == 'l') <= 5
+        && count(|c| c == '/') <= slashes
+        && count(|c| !c.is_ascii_alphanumeric() && c != '/') == 0
+        && count(|c| c.is_ascii_digit()) >= if text.len() >= 28 { 1 } else { 2 }
         // Account and serial numbers are mostly digits.
         && upper * 2 > text.len()
         && distinct.len() >= 8
@@ -105,19 +122,78 @@ pub fn keys(offsets: &Offsets, pitch: f32, shortest: usize) -> Vec<Range<usize>>
                 out.push(first.start..offsets[end].0.end);
             }
         } else {
-            for m in RUN.find_iter(&text).filter(|m| key(m.as_str(), shortest)) {
-                out.push(first.start + m.start()..first.start + m.end());
+            for m in RUN
+                .find_iter(&text)
+                .filter(|m| key(m.as_str().trim_end_matches(['/', '.', '-']), shortest))
+            {
+                // A letter misread as a bracket cuts the key short.
+                let rest = &text[m.end()..];
+                let rest = &rest[..rest.find(' ').unwrap_or(rest.len())];
+                let more = rest.chars().skip(1).filter(|c| c.is_alphanumeric()).count() >= 2
+                    && !rest.starts_with(['|', ',', ';', ':', '"', '\'', ')']);
+                let length = m.end() + if more { rest.len() } else { 0 };
+                out.push(first.start + m.start()..first.start + length);
+            }
+        }
+        // Pieces with a misread letter do not look like a part of the key on their own.
+        if let Some(found) = out.last_mut().filter(|r| r.end == offsets[end].0.end) {
+            while let Some((range, next)) = offsets.get(end + 1) {
+                if gap(offsets[end].1, next) >= pitch * TIGHT || !fragment(&next.text) {
+                    break;
+                }
+                end += 1;
+                found.end = range.end;
+            }
+        }
+        if let Some(found) = out.last_mut().filter(|r| r.start == offsets[i].0.start) {
+            let mut start = i;
+            while start > 0
+                && gap(offsets[start - 1].1, offsets[start].1) < pitch * 0.4
+                && fragment(&offsets[start - 1].1.text)
+            {
+                start -= 1;
+            }
+            found.start = offsets[start].0.start;
+            // `rest of a password|key`, in one word or in three.
+            if start > 0 && separator(&offsets[start - 1].1.text) {
+                let near = |i: usize| gap(offsets[i - 1].1, offsets[i].1) < pitch * TIGHT;
+                if near(start) {
+                    start -= 1;
+                    if start > 0 && near(start) {
+                        start -= 1;
+                    }
+                    found.start = offsets[start].0.start;
+                }
+            }
+        } else if let Some(found) = out.last_mut().filter(|r| r.end > offsets[i].0.start) {
+            let before = &word.text[..found.start.saturating_sub(first.start)];
+            if before.ends_with('|') && !before.contains(' ') {
+                found.start = first.start;
             }
         }
         i = end + 1;
     }
     out
 }
+/// The start of a line up to the end of its first key, when nothing but the end of a
+/// password comes before the key.
+pub fn row(offsets: &Offsets, pitch: f32) -> Option<Range<usize>> {
+    let keys = keys(offsets, pitch, 20);
+    let key = keys.first()?;
+    let before = offsets.partition_point(|(r, _)| r.end <= key.start);
+    let near = |i: usize| {
+        gap(offsets[i].1, offsets[i + 1].1) < pitch * TIGHT && !offsets[i].1.text.ends_with(':')
+    };
+    (before <= 2 && (0..before).all(near)).then(|| offsets[0].0.start..key.end)
+}
 /// Whether the text right after an address, with no space between, is a password.
 fn attached(before: &str, rest: &str) -> bool {
     let Some(first) = rest.chars().next() else {
         return false;
     };
+    if first == '|' && rest.len() > 1 {
+        return true;
+    }
     // Lists, quotes, brackets, link parameters and paths.
     if ",.)>]}\"'’»”/\\?&=<(-_@".contains(first)
         || rest.chars().filter(|c| c.is_alphanumeric()).count() < 3
@@ -141,11 +217,7 @@ fn attached(before: &str, rest: &str) -> bool {
 fn fused(address: &str) -> Option<usize> {
     let start = address.rfind('.')? + 1;
     let end = &address[start..];
-    let inner = end
-        .chars()
-        .zip(end.chars().skip(1))
-        .any(|(a, b)| a.is_lowercase() && b.is_uppercase());
-    (end.len() >= 5 && (inner || end.contains(|c: char| c.is_ascii_digit()))).then_some(start)
+    (end.len() >= 5 && (mixed(end) || end.contains(|c: char| c.is_ascii_digit()))).then_some(start)
 }
 /// The login on a line, given where its email addresses are. The range starts at the
 /// address when `whole` is set, and after it otherwise.
@@ -155,6 +227,7 @@ pub fn find(
     pitch: f32,
     addresses: &[Range<usize>],
     whole: bool,
+    above_key: bool,
 ) -> Vec<Range<usize>> {
     let mut out: Vec<Range<usize>> = vec![];
     for address in addresses {
@@ -167,8 +240,8 @@ pub fn find(
         else {
             continue;
         };
-        let last = offsets[at].0.end;
-        let rest = &text[address.end..last];
+        let mut last = extend(offsets, at, pitch);
+        let rest = &text[address.end..offsets[at].0.end];
         let space = rest.find(' ');
         let rest = &rest[..space.unwrap_or(rest.len())];
         let found = &text[address.clone()];
@@ -178,11 +251,19 @@ pub fn find(
         } else if match rest {
             "" => space.is_none() && follows(offsets, at, pitch),
             "|" => offsets.get(at + 1).is_some_and(|(_, next)| {
-                gap(offsets[at].1, next) < pitch * SPACE && (odd(&next.text) || broken(&next.text))
+                gap(offsets[at].1, next) < pitch * SPACE
+                    && (odd(&next.text) || broken(&next.text) || mixed(&next.text))
             }),
             _ => false,
         } {
             offsets[at + 1].0.start
+        } else if above_key
+            && address.end == addresses[addresses.len() - 1].end
+            && text[address.end..].trim() != ""
+        {
+            // The key on the next line says what the rest of this one is.
+            last = extend_to_end(offsets, at, pitch);
+            address.end
         } else {
             continue;
         };
@@ -190,15 +271,17 @@ pub fn find(
             let mut first = offsets.partition_point(|(r, _)| r.end <= address.start);
             let word = offsets[first].0.start;
             let mut start = address.start;
-            // A first letter misread as a bracket.
-            if start - word <= 2 && !text[word..start].contains(' ') {
+            let before = &text[word..start];
+            // A letter misread as a bracket or as another @.
+            if !before.contains(' ') && (before.chars().count() <= 2 || before.ends_with('@')) {
                 start = word;
             }
             // The start of the address may have been split off.
-            while start == offsets[first].0.start
-                && first > 0
-                && gap(offsets[first - 1].1, offsets[first].1) < pitch * 0.55
-            {
+            while start == offsets[first].0.start && first > 0 && {
+                let gap = gap(offsets[first - 1].1, offsets[first].1);
+                // Too narrow for a space, or too wide because letters are missing.
+                gap < pitch * 0.55 || (1.5 * pitch..HOLE * pitch).contains(&gap)
+            } {
                 first -= 1;
                 start = offsets[first].0.start;
             }
@@ -208,7 +291,7 @@ pub fn find(
         };
         out.push(match space {
             Some(n) => start..address.end + n,
-            None => start..offsets[extend(offsets, at, pitch)].0.end,
+            None => start..offsets[last].0.end,
         });
     }
     for (i, (range, word)) in offsets.iter().enumerate() {
@@ -264,7 +347,8 @@ fn follows(offsets: &Offsets, at: usize, pitch: f32) -> bool {
     let near = gap(offsets[at].1, next);
     if !separator(&next.text) {
         // The separator was left out, or read as part of the password.
-        return near < pitch * HOLE && random(&next.text);
+        return near < pitch * HOLE && (random(&next.text) || next.text.contains(UNREAD))
+            || field(offsets, at, pitch).is_some_and(|(value, _)| password(&value));
     }
     let Some((_, value)) = offsets.get(at + 2) else {
         return false;
@@ -278,6 +362,8 @@ fn follows(offsets: &Offsets, at: usize, pitch: f32) -> bool {
     }
     field(offsets, at + 1, pitch).is_some_and(|(value, end)| {
         odd(&value)
+            // The rest of the password is on the next line.
+            || end + 1 == offsets.len() && value.contains(symbol)
             || offsets
                 .get(end + 1)
                 .is_some_and(|(_, w)| separator(&w.text))
@@ -288,12 +374,19 @@ fn extend(offsets: &Offsets, mut at: usize, pitch: f32) -> usize {
     while let Some((_, next)) = offsets.get(at + 1) {
         let here = &offsets[at].1.text;
         let gap = gap(offsets[at].1, next);
+        let after = offsets.get(at + 2).map(|(_, w)| &w.text);
         let goes_on = gap < pitch * TIGHT
+            // The last separator, and the start of a key that wraps.
+            || gap < pitch * SPACE
+                && separator(&next.text)
+                && after.is_none_or(|w| keylike(w) || odd(w))
+            || gap < pitch * HOLE && after.is_none() && keylike(&next.text)
             || gap < pitch * HOLE
                 && (separator(here)
                     || next.text == "|"
                     || random(&next.text)
-                    || broken(&next.text))
+                    || broken(&next.text)
+                    || odd(&next.text) && next.text.contains(symbol))
             || (HOLE * pitch..LONGEST * pitch).contains(&gap)
                 && (separator(here)
                     || keylike(&next.text)
@@ -302,6 +395,16 @@ fn extend(offsets: &Offsets, mut at: usize, pitch: f32) -> usize {
         if !goes_on {
             break;
         }
+        at += 1;
+    }
+    at
+}
+/// The last word that is not in another column.
+fn extend_to_end(offsets: &Offsets, mut at: usize, pitch: f32) -> usize {
+    while offsets
+        .get(at + 1)
+        .is_some_and(|(_, next)| gap(offsets[at].1, next) < pitch * LONGEST)
+    {
         at += 1;
     }
     at
@@ -324,6 +427,9 @@ pub fn continuation(offsets: &Offsets, pitch: f32, expected: bool) -> Option<Ran
     }
     let alone = offsets.len() == 1 || gap(word, offsets[1].1) >= pitch * SPACE;
     let part = word.text.len() >= 2 && keylike(&word.text) && alone;
+    let capitals = word.text.chars().filter(char::is_ascii_uppercase).count();
+    let part = part || word.text.len() >= 12 && capitals * 2 > word.text.len();
+    let part = part || random(&word.text) || broken(&word.text);
     (part || word.text.contains('|') && odd(&word.text) || expected && odd(&word.text))
         .then(|| first.start..offsets[extend(offsets, 0, pitch)].0.end)
 }

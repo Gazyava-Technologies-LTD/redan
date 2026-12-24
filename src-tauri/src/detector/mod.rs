@@ -174,12 +174,14 @@ fn mend(text: &str, offsets: &Offsets, pitch: f32) -> Option<(String, Vec<usize>
         let host = token
             .split_once('@')
             .is_some_and(|(user, host)| !user.is_empty() && !host.contains('.'));
+        let domain = token.contains('@') && token.ends_with(|c: char| c.is_lowercase());
         let split = previous.is_some_and(|p| {
             let gap = w.x - p.x - p.width;
             gap >= -pitch
                 && gap < pitch * SPACE
                 && (url
                     || host && gap < pitch * 0.55
+                    || domain && gap < pitch * 0.45 && !login::separator(&w.text)
                     || p.text.ends_with(joint)
                     || w.text.starts_with(joint))
         });
@@ -196,6 +198,55 @@ fn mend(text: &str, offsets: &Offsets, pitch: f32) -> Option<(String, Vec<usize>
 /// Turns a non-empty range of mended text back into a range of the original line.
 fn restore(origin: &[usize], range: Range<usize>) -> Range<usize> {
     origin[range.start]..origin[range.end - 1] + 1
+}
+/// Whether the second line starts right below the first, whatever order OCR lists them in.
+fn under(above: &OcrLine, below: &OcrLine) -> bool {
+    let tallest = |l: &OcrLine| {
+        let all = l.iter().map(|w| (w.height, w.y));
+        all.max_by(|a, b| a.0.total_cmp(&b.0))
+    };
+    let (Some((h, y)), Some((h2, y2))) = (tallest(above), tallest(below)) else {
+        return false;
+    };
+    let height = h.max(h2);
+    (above[0].x - below[0].x).abs() <= height * 2.
+        && (0.35 * height..2.6 * height).contains(&(y2 - y))
+}
+/// Puts lines that wrap into each other in order, because OCR can list the second one first
+/// or a line of another column in between.
+fn arrange(lines: Vec<OcrLine>) -> Vec<OcrLine> {
+    let mut left: Vec<_> = lines.into_iter().filter(|l| !l.is_empty()).collect();
+    let nearest = |lines: &[OcrLine], from: &OcrLine, down: bool| {
+        let next =
+            lines.iter().enumerate().filter(
+                |(_, l)| {
+                    if down {
+                        under(from, l)
+                    } else {
+                        under(l, from)
+                    }
+                },
+            );
+        next.min_by(|(_, a), (_, b)| {
+            let distance = |l: &OcrLine| (l[0].y - from[0].y).abs();
+            distance(a).total_cmp(&distance(b))
+        })
+        .map(|(i, _)| i)
+    };
+    let mut out = vec![];
+    while !left.is_empty() {
+        let mut top = 0;
+        while let Some(i) = nearest(&left, &left[top], false) {
+            top = i;
+        }
+        let mut next = Some(top);
+        while let Some(i) = next {
+            let line = left.remove(i);
+            next = nearest(&left, &line, true);
+            out.push(line);
+        }
+    }
+    out
 }
 /// Joins the words of a line, keeping the byte range each one occupies.
 fn join(words: &OcrLine) -> (String, Offsets<'_>) {
@@ -339,9 +390,9 @@ impl<'a> Detector<'a> {
         let mut out: Vec<Hit> = vec![];
         let mut values = vec![];
         let mut pem = false;
-        let mut wrap: Option<(&Word, &str, bool)> = None;
+        let mut wrap: Option<(&Word, &str, bool, f32)> = None;
         let unread = |line: &OcrLine| line.iter().all(|w| w.text.starts_with(UNREAD));
-        let lines: Vec<_> = lines.iter().map(tidy).collect();
+        let lines = arrange(lines.iter().map(tidy).collect());
         for words in &lines {
             if unread(words) {
                 continue;
@@ -418,21 +469,52 @@ impl<'a> Detector<'a> {
                 }
             }
             let addresses = rules::addresses(&text, mended.as_ref());
-            let logins = login::find(&text, &offsets, pitch, &addresses, self.settings.email);
+            let above_key = !addresses.is_empty()
+                && lines.iter().any(|next| {
+                    let (_, offsets) = join(next);
+                    under(words, next) && login::row(&offsets, self::pitch(next)).is_some()
+                });
+            let logins = login::find(
+                &text,
+                &offsets,
+                pitch,
+                &addresses,
+                self.settings.email,
+                above_key,
+            );
             let mut cut = login::cut(&text, &addresses);
             let mut row = !logins.is_empty();
             spans.extend(logins.into_iter().map(|r| (r, "LOGIN")));
+            for (range, _) in spans.iter_mut().filter(|(_, k)| *k == "EMAIL") {
+                for pair in offsets.windows(2).rev() {
+                    let ((a, left), (b, right)) = (&pair[0], &pair[1]);
+                    // No space is this narrow.
+                    if b.start == range.start
+                        && right.x - left.x - left.width < pitch * 0.4
+                        && left.text.ends_with(char::is_alphanumeric)
+                    {
+                        range.start = a.start
+                    }
+                }
+            }
             // Geometrically adjacent wrapped rows get independent boxes.
             // A terminating quote, unrelated paragraph or new assignment stops the run.
             let first = offsets[0].1;
             let last = offsets.last().unwrap().1;
-            if let Some((prev, kind, explicit)) = wrap.take() {
-                let line_height = first.height.max(prev.height);
-                let dy = first.y - prev.y;
+            let tallest = words
+                .iter()
+                .max_by(|a, b| a.height.total_cmp(&b.height))
+                .unwrap_or(first);
+            let mut indent = 0.;
+            if let Some((prev, kind, explicit, start)) = wrap.take() {
+                // The end of a password can be a few short letters.
+                let high = if kind == "LOGIN" { tallest } else { first };
+                let line_height = high.height.max(prev.height);
+                let dy = high.y - prev.y;
                 if dy > 0.35 * line_height
                     && dy <= 2.6 * line_height
                     && first.x <= prev.x + prev.width + line_height
-                    && (first.height - prev.height).abs() <= 0.5 * line_height
+                    && (high.height - prev.height).abs() <= 0.5 * line_height
                 {
                     let range = if kind == "LOGIN" {
                         login::continuation(&offsets, pitch, explicit)
@@ -441,22 +523,40 @@ impl<'a> Detector<'a> {
                     };
                     if let Some(range) = range {
                         row |= kind == "LOGIN";
+                        // The first letters of the row may be missing.
+                        if kind == "LOGIN" && range.start == 0 && first.x - start < pitch * 4. {
+                            indent = (first.x - start).max(0.)
+                        }
                         spans.push((range, kind))
                     }
                 }
             }
             let keys = login::keys(&offsets, pitch, 20);
+            // The end of the password can come before the key.
+            let address = |l: &OcrLine| l.iter().any(|w| w.text.contains('@'));
+            if let Some(range) = login::row(&offsets, pitch) {
+                if lines.iter().any(|l| address(l) && under(l, words)) {
+                    spans.push((range, "LOGIN"))
+                }
+            }
             // The row above a key can be the login it belongs to, too garbled to read.
             if keys.first().is_some_and(|k| k.start == 0) {
-                let above = lines.iter().filter(|l| !l.is_empty() && unread(l));
-                for w in above.map(|l| &l[0]) {
+                let above = lines.iter().filter(|line| {
+                    let width = |all: bool| -> f32 {
+                        let words = line.iter();
+                        let some = words.filter(|w| all || w.text.starts_with(UNREAD));
+                        some.map(|w| w.width).sum()
+                    };
+                    width(false) > width(true) * 0.5
+                });
+                for line in above {
+                    let w = &line[0];
                     let dy = first.y + first.height / 2. - w.y - w.height / 2.;
                     if dy > 0.
                         && dy <= 2.6 * first.height.max(w.height)
                         && (first.x - w.x).abs() <= first.height
                     {
-                        let line = vec![w.clone()];
-                        let (text, offsets) = join(&line);
+                        let (text, offsets) = join(line);
                         let bleed = self.settings.bleed;
                         if let Some(hit) = boxed(&text, &offsets, &(0..text.len()), "LOGIN", bleed)
                         {
@@ -473,19 +573,19 @@ impl<'a> Detector<'a> {
                     .iter()
                     .any(|(r, k)| *k == "LOGIN" && r.end >= tail.len());
             if cut {
-                wrap = Some((last, "LOGIN", !row))
+                wrap = Some((tallest, "LOGIN", !row, first.x - indent))
             } else if let Some((_, kind)) = spans.iter().find(|(r, k)| {
                 matches!(*k, "ENV" | "AUTH" | "JWT" | "API KEY" | "URI") && r.end >= tail.len()
             }) {
                 if !tail.ends_with(['"', '\'', ';', ',', ')', ']', '}']) {
-                    wrap = Some((last, *kind, text.ends_with('\\')))
+                    wrap = Some((last, *kind, text.ends_with('\\'), first.x))
                 }
             } else if let Some(kind) = rules::continuation_prefix(tail) {
                 if kind == "API KEY" {
                     let start = tail.rfind([' ', '=', '"', '\'']).map_or(0, |p| p + 1);
                     spans.push((start..tail.len(), kind));
                 }
-                wrap = Some((last, kind, true));
+                wrap = Some((last, kind, true, first.x));
             }
             spans.sort_by_key(|(r, _)| (r.start, std::cmp::Reverse(r.end)));
             let mut merged: Vec<Span> = vec![];
@@ -519,6 +619,11 @@ impl<'a> Detector<'a> {
                 let Some(mut hit) = boxed(&text, &offsets, range, kind, bleed) else {
                     continue;
                 };
+                if range.start == 0 {
+                    let indent = indent.ceil() as i32;
+                    hit.x -= indent;
+                    hit.width += indent;
+                }
                 hit.fill = placeholder::metrics(&offsets, range).map(|(em, baseline)| Fill {
                     text: String::new(),
                     em,
