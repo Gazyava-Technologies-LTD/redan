@@ -7,6 +7,7 @@ mod ocr;
 mod output;
 mod sanitize;
 mod snip;
+mod update;
 #[cfg(target_os = "linux")]
 mod wayland_shortcuts;
 use detector::{Detector, Hit, OcrLine, Profile, Settings};
@@ -48,6 +49,14 @@ enum Event {
         Result<(Vec<OcrLine>, Vec<Hit>), String>,
     ),
     Sanitized(String),
+    /// Check for updates and show the result in Settings.
+    Check,
+    /// The daily check, which only speaks up when it finds something.
+    CheckQuietly,
+    Download,
+    Install,
+    Update(update::State),
+    Restart(std::process::Command),
 }
 
 #[cfg(target_os = "linux")]
@@ -79,6 +88,39 @@ fn scan(tx: Bus, id: u64, image: Arc<RgbaImage>, rescan: bool, cfg: Settings) {
             Ok((lines, hits))
         });
         let _ = tx.try_send(Event::Scanned(id, image, rescan, codes, result));
+    });
+}
+/// Check for updates in the background.
+fn check(tx: Bus, quiet: bool) {
+    thread::spawn(move || {
+        let state = match update::check() {
+            Ok(Some(release)) => update::State::Available(release),
+            _ if quiet => return,
+            Ok(None) => update::State::Current,
+            Err(why) => update::State::Failed(why),
+        };
+        let _ = tx.try_send(Event::Update(state));
+    });
+}
+fn download(tx: Bus, release: update::Release) {
+    thread::spawn(move || {
+        let progress = |percent| {
+            let state = update::State::Downloading(release.clone(), percent);
+            let _ = tx.try_send(Event::Update(state));
+        };
+        let state = match update::download(&release, progress) {
+            Ok(file) => update::State::Ready(Arc::new(file)),
+            Err(why) => update::State::Failed(why),
+        };
+        let _ = tx.try_send(Event::Update(state));
+    });
+}
+fn install(tx: Bus, file: Arc<update::Download>) {
+    thread::spawn(move || {
+        let _ = tx.try_send(match update::install(&file) {
+            Ok(next) => Event::Restart(next),
+            Err(why) => Event::Update(update::State::Failed(why)),
+        });
     });
 }
 async fn show(
@@ -165,6 +207,15 @@ fn main() {
                 let (mut capturing, mut restore, mut sanitizing) = (false, false, false);
                 let mut generation = 0;
                 let _ = tx.try_send(Event::Open);
+                let bus = tx.clone();
+                thread::spawn(move || {
+                    // After an update, the old version may still be closing.
+                    thread::sleep(Duration::from_secs(5));
+                    update::clean();
+                    while bus.try_send(Event::CheckQuietly).is_ok() {
+                        thread::sleep(Duration::from_secs(24 * 60 * 60));
+                    }
+                });
                 if let Err(msg) = keys.apply(&cx.update(|a| view.read(a).cfg.clone())) {
                     let _ = tx.try_send(Event::Note(msg));
                 }
@@ -351,6 +402,9 @@ fn main() {
                                 let _ = tx.try_send(Event::Note("Could not save settings".into()));
                                 continue;
                             }
+                            if next.check_updates && !cfg.check_updates {
+                                let _ = tx.try_send(Event::CheckQuietly);
+                            }
                             cx.update(|a| {
                                 view.update(a, |v, cx| {
                                     if v.configure(next.clone(), "Settings saved".into(), cx) {
@@ -380,6 +434,52 @@ fn main() {
                                     }
                                 })
                             });
+                        }
+                        Event::Check => {
+                            // The tray sends this too, so open the panel that shows the result.
+                            if cx.update(|a| view.read(a).panel != "Settings") {
+                                let _ = tx.try_send(Event::Settings);
+                            }
+                            if !cx.update(|a| view.read(a).update.busy()) {
+                                let _ = tx.try_send(Event::Update(update::State::Checking));
+                                check(tx.clone(), false);
+                            }
+                        }
+                        Event::CheckQuietly => {
+                            if cfg.check_updates && !cx.update(|a| view.read(a).update.busy()) {
+                                check(tx.clone(), true);
+                            }
+                        }
+                        Event::Download => {
+                            let state = cx.update(|a| view.read(a).update.clone());
+                            if let update::State::Available(release) = state {
+                                let state = update::State::Downloading(release.clone(), 0);
+                                let _ = tx.try_send(Event::Update(state));
+                                download(tx.clone(), release);
+                            }
+                        }
+                        Event::Install => {
+                            let state = cx.update(|a| view.read(a).update.clone());
+                            if let update::State::Ready(file) = state {
+                                let _ = tx.try_send(Event::Update(update::State::Installing));
+                                install(tx.clone(), file);
+                            }
+                        }
+                        Event::Update(state) => cx.update(|a| {
+                            view.update(a, |v, cx| {
+                                v.update = state;
+                                cx.notify()
+                            })
+                        }),
+                        Event::Restart(mut next) => {
+                            keys.release();
+                            if next.spawn().is_ok() {
+                                cx.update(|a| a.quit());
+                                break;
+                            }
+                            let why = "Could not start the update. Quit Redan and open it again.";
+                            let state = update::State::Failed(why.into());
+                            let _ = tx.try_send(Event::Update(state));
                         }
                         _ => {}
                     }

@@ -7,7 +7,7 @@ mod text;
 mod ui;
 use crate::{
     detector::{self, Detector, Fill, Hit, OcrLine, Rules, Word},
-    Bus, Event, Settings,
+    update, Bus, Event, Settings,
 };
 use gpui::{prelude::*, *};
 use image::RgbaImage;
@@ -119,6 +119,7 @@ pub struct Editor {
     pub busy: bool,
     pub demo: bool,
     pub error: bool,
+    pub update: update::State,
     /// Recognized text of the current image. Kept in memory only, for the find bar.
     pub lines: Vec<OcrLine>,
     finding: bool,
@@ -158,6 +159,7 @@ impl Editor {
             busy: false,
             demo: true,
             error: false,
+            update: Default::default(),
             lines: sample_lines(),
             finding: false,
             query: String::new(),
@@ -673,7 +675,7 @@ impl Editor {
                 }
             }
             // Buttons on screen together need different ids to be clickable.
-            "Settings" | "Edit profiles" => {
+            "Settings" | "Edit profiles" | "Show update" => {
                 self.note.clear();
                 self.panel = "Settings".into();
                 self.draft = self.cfg.clone();
@@ -693,6 +695,29 @@ impl Editor {
                     return;
                 }
                 self.send(Event::Configure(Box::new(self.draft.clone())));
+            }
+            "Daily checks" => self.draft.check_updates ^= true,
+            "Check for updates" => self.send(Event::Check),
+            "Download update" => self.send(Event::Download),
+            "Restart to update" => {
+                let discard = self.demo
+                    || rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title("Restart Redan")
+                        .set_description(
+                            "The open image will be discarded.\n\nUpdate and restart anyway?",
+                        )
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show()
+                        == rfd::MessageDialogResult::Yes;
+                if discard {
+                    self.send(Event::Install)
+                }
+            }
+            "View release" => {
+                if let update::State::Available(release) = &self.update {
+                    cx.open_url(&release.page())
+                }
             }
             "Global capture" => self.draft.shortcut_enabled ^= true,
             "Global sanitize" => self.draft.sanitize_enabled ^= true,

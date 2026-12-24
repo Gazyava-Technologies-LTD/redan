@@ -95,6 +95,21 @@ jobs:
           executable=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Info.plist")
           test -x "$app/MacOS/$executable"
           lipo "$app/MacOS/$executable" -verify_arch arm64
+      - name: Replace an installed app the way an update does
+        if: runner.os == 'macOS'
+        run: |
+          REDAN_DMG=$(ls "$PWD"/src-tauri/target/release/bundle/dmg/*.dmg) \
+            cargo test --release --locked --manifest-path src-tauri/Cargo.toml replaces_an_app -- --ignored
+      - name: Update an installed copy the way the app does
+        if: runner.os == 'Windows'
+        run: |
+          $setup = (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe).FullName
+          $exe = "$env:LOCALAPPDATA\Redan\redan.exe"
+          Start-Process -Wait $setup /P
+          Set-Content $exe old
+          Start-Process -Wait $setup /P, /UPDATE
+          if ((Get-Item $exe).Length -lt 1MB) { throw "The update did not replace $exe" }
+          if (!(Test-Path "$env:LOCALAPPDATA\Redan\uninstall.exe")) { throw "No uninstaller next to $exe" }
       - uses: actions/upload-artifact@v4
         with:
           name: redan-${{ runner.os }}

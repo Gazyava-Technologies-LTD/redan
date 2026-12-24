@@ -440,6 +440,76 @@ impl Editor {
             .child(self.button("Mask matches", "", "Mask all", left > 0, cx))
             .child(self.button("Close find", "X", "", false, cx))
     }
+    /// The version, the update checks and the next step of an update.
+    fn updates(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        use update::State;
+        let status = match &self.update {
+            State::Idle => "Checks ask GitHub for the latest version".into(),
+            State::Checking => "Checking…".into(),
+            State::Current => "Redan is up to date".into(),
+            State::Available(r) => format!("Redan {} is available", r.version),
+            State::Downloading(r, percent) => format!("Downloading {} · {percent}%", r.version),
+            State::Ready(file) => format!("Redan {} is verified and ready", file.version),
+            State::Installing => "Installing…".into(),
+            State::Failed(why) => why.clone(),
+        };
+        let failed = matches!(self.update, State::Failed(_));
+        let mut next = row().child(
+            div()
+                .flex_1()
+                .text_color(rgb(if failed { p.accent } else { p.muted }))
+                .child(status),
+        );
+        match &self.update {
+            State::Available(release) => {
+                next = next.child(self.button("View release", "", "View release", false, cx));
+                if release.installable() {
+                    next =
+                        next.child(self.button("Download update", "Download", "Download", true, cx))
+                }
+            }
+            State::Ready(_) => {
+                next = next.child(self.button(
+                    "Restart to update",
+                    "Check",
+                    "Restart to update",
+                    true,
+                    cx,
+                ))
+            }
+            _ => {}
+        }
+        col()
+            .flex_none()
+            .gap(px(8.))
+            .child(
+                row()
+                    .child(concat!("Redan ", env!("CARGO_PKG_VERSION")))
+                    .child(space())
+                    .child(self.button(
+                        "Daily checks",
+                        if self.draft.check_updates {
+                            "Check"
+                        } else {
+                            ""
+                        },
+                        "Check daily",
+                        self.draft.check_updates,
+                        cx,
+                    ))
+                    .child(self.button("Check for updates", "", "Check for updates", false, cx)),
+            )
+            .child(next)
+    }
+    /// What the button in the footer says while there is an update to act on.
+    fn update_hint(&self) -> Option<String> {
+        match &self.update {
+            update::State::Available(r) => Some(format!("Get {}", r.version)),
+            update::State::Downloading(_, percent) => Some(format!("{percent}%")),
+            update::State::Ready(_) => Some("Restart to update".into()),
+            _ => None,
+        }
+    }
     fn settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.draft;
         let custom = match s.profile {
@@ -559,6 +629,7 @@ impl Editor {
                 .child(format!("{} px", s.bleed))
                 .child(self.button("More bleed", "Plus", "", false, cx)),
         )
+        .child(self.updates(p, cx))
         .when(!self.note.is_empty() && self.panel == "Settings", |ui| {
             ui.child(div().text_color(rgb(p.accent)).child(self.note.clone()))
         })
@@ -863,6 +934,12 @@ impl Render for Editor {
                     })),
             )
             .child(space())
+            .children(self.update_hint().map(|hint| {
+                let hint = if width >= 790. { hint.as_str() } else { "" };
+                self.button("Show update", "Download", hint, true, cx)
+                    .h(px(32.))
+                    .px(px(12.))
+            }))
             .child(
                 self.button(
                     "Profile",

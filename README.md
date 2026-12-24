@@ -109,7 +109,7 @@ On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or d
 
 ## Privacy and detection
 
-Redan runs OCR locally and keeps the original image in memory for undo. It has no upload service, analytics, or screenshot history. The clipboard shortcut runs only when you invoke it. Earlier copies can remain in your operating system’s clipboard history or sync services.
+Redan runs OCR locally and keeps the original image in memory for undo. It has no upload service, analytics, or screenshot history. The only time it goes online is to look for [updates](#updates), and only after you ask it to. The clipboard shortcut runs only when you invoke it. Earlier copies can remain in your operating system’s clipboard history or sync services.
 
 **What gets detected?** QR codes, provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, logins such as `email|password|2FA key`, 2FA keys, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Regex patterns**.
 
@@ -145,6 +145,23 @@ To make your own, open **Settings** and choose **New**, or change a detector on 
 | Linux x86_64 | [Debian / Ubuntu .deb](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_amd64.deb) | Ubuntu 24.04+ or Debian 13+, X11 or [Wayland](#wayland), a Vulkan driver, and Tesseract. |
 | macOS 12+ · Apple Silicon | [Disk image .dmg](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_aarch64.dmg) | Drag Redan into Applications and allow Screen Recording for capture. Uses Apple Vision. This build is not notarized. |
 | NixOS x86_64 | [Nix flake](#nixos) | Includes the Linux runtime dependencies and English OCR. |
+
+### Updates
+
+Open **Settings** and choose **Check for updates**, or use the tray menu. If there is a newer version, choose **Download**, then **Restart to update**. Turn on **Check daily** to have Redan look by itself once a day. It is off by default.
+
+| Installed from | What **Restart to update** does |
+| --- | --- |
+| Windows installer | Runs the new installer and opens Redan again. |
+| Portable EXE | Replaces the file in place, so its name keeps the old version number. |
+| macOS app | Replaces Redan in the folder it is in. macOS may ask for Screen Recording permission again. |
+| Debian or Ubuntu package | Asks for an administrator password and installs the new `.deb`. |
+| Nix or source build | Shows the new version and links to it. Update it the way you installed it. |
+
+- **What is sent.** A check asks GitHub's public API for the latest release. A download fetches the package and its build record from GitHub. As with any web request, GitHub sees your IP address. Redan sends no images, recognized text, settings, or identifiers.
+- **What is verified.** Before installing, Redan checks the package's [signed build record](https://docs.github.com/en/actions/concepts/security/artifact-attestations). It must show that this repository's release workflow built that exact file for that version. Otherwise nothing is installed.
+
+Version 0.5.2 and older cannot update themselves, so install the next version by hand once.
 
 ### Wayland
 

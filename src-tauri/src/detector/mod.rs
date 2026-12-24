@@ -59,6 +59,8 @@ pub struct Settings {
     pub stroke: String,
     pub profile: Profile,
     pub custom: Vec<Custom>,
+    /// Look for a new version once a day. Off by default, so Redan stays offline.
+    pub check_updates: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -91,6 +93,7 @@ impl Default for Settings {
             stroke: "#ff565e".into(),
             profile: Profile::Personal,
             custom: vec![],
+            check_updates: false,
         }
     }
 }

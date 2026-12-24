@@ -29,6 +29,7 @@ fn make_tray(bus: Bus) -> anyhow::Result<TrayIcon> {
         ("screen", "Capture screen"),
         ("safe", "Sanitize clipboard image"),
         ("prefs", "Settings"),
+        ("update", "Check for updates"),
         ("quit", "Quit Redan"),
     ] {
         menu.append(&MenuItem::with_id(id, title, true, None))?;
@@ -41,6 +42,7 @@ fn make_tray(bus: Bus) -> anyhow::Result<TrayIcon> {
             "screen" => Event::Capture("screen"),
             "safe" => Event::Sanitize,
             "prefs" => Event::Settings,
+            "update" => Event::Check,
             "quit" => Event::Quit,
             _ => Event::Open,
         });
@@ -113,6 +115,12 @@ impl Keys {
             bus,
             #[cfg(target_os = "linux")]
             portal: Default::default(),
+        }
+    }
+    /// Give the shortcuts up, so a new version can register them while this one quits.
+    pub fn release(&self) {
+        if let Some(manager) = &self.manager {
+            let _ = manager.unregister_all(&self.keys.lock().unwrap());
         }
     }
     pub fn apply(&mut self, s: &Settings) -> Result<(), String> {

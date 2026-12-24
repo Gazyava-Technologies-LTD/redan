@@ -25,6 +25,9 @@ xcap = "0.10.2"
 arboard = "3"
 rfd = "0.15"
 ab_glyph = "0.2"
+semver = "1"
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier", "win-system-proxy"] }
+sigstore-verify = { version = "0.18", default-features = false, features = ["aws-lc-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "screencast", "global_shortcuts"] }
