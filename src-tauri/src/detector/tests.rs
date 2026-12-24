@@ -275,3 +275,33 @@ fn finds_every_occurrence() {
     assert_eq!(boxes("t.d"), [("MATCH", 150, 30)]);
     assert!(boxes(".*").is_empty() && boxes(" ").is_empty());
 }
+#[test]
+fn hits_carry_placeholders_without_the_original() {
+    let lines = ["mail bob@corp.io", "from 10.1.2.3", "cc bob@corp.io"]
+        .map(|s| s.split(' ').map(str::to_owned).collect::<Vec<_>>())
+        .into_iter()
+        .enumerate()
+        .map(|(row, words)| {
+            let mut x = 0.;
+            words
+                .iter()
+                .map(|s| {
+                    let w = Word {
+                        y: row as f32 * 60.,
+                        ..word(s, x)
+                    };
+                    x += w.width + 10.;
+                    w
+                })
+                .collect()
+        })
+        .collect::<Vec<_>>();
+    let hits = Detector::new(&Settings::default()).unwrap().scan(&lines);
+    let text: Vec<_> = hits
+        .iter()
+        .map(|h| h.fill.as_ref().unwrap().text.as_str())
+        .collect();
+    assert_eq!(text, ["user@example.com", "192.0.2.1", "user@example.com"]);
+    assert_eq!(hits[0].fill, hits[2].fill);
+    assert!(!format!("{hits:?}").contains("corp"));
+}

@@ -36,7 +36,7 @@ pub fn provider() -> &'static Regex {
 }
 // Recover numeric OCR confusions only inside structured, validated candidates.
 // Match in the original string so a multibyte glyph never changes geometry.
-fn numeric(text: &str) -> String {
+pub fn numeric(text: &str) -> String {
     text.chars()
         .map(|c| match c {
             'O' | 'o' | 'Ø' | 'ø' => '0',

@@ -10,6 +10,7 @@ fn hit(x: i32) -> Hit {
         height: 10,
         kind: "EMAIL",
         strict: false,
+        fill: None,
     }
 }
 /// A scanned white capture with one automatic mask, one manual mask, and one step to undo.
@@ -25,6 +26,7 @@ fn edited(cx: &mut TestAppContext) -> Entity<Editor> {
             kind: "MANUAL",
             enabled: true,
             strict: false,
+            fill: None,
         });
         v.commit(e, cx);
         v.busy = true;

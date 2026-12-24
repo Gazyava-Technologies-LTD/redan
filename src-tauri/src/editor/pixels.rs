@@ -1,4 +1,5 @@
-use crate::detector::{Hit, Settings};
+use super::replace;
+use crate::detector::{Fill, Hit, Settings};
 use font8x8::{UnicodeFonts, BASIC_FONTS};
 use image::{Rgba, RgbaImage};
 
@@ -82,6 +83,7 @@ pub struct Mask {
     pub kind: &'static str,
     pub enabled: bool,
     pub strict: bool,
+    pub fill: Option<Fill>,
 }
 impl Mask {
     /// Masks the person added, by drawing or by searching, rather than the detector.
@@ -96,6 +98,7 @@ impl From<Hit> for Mask {
             kind: h.kind,
             enabled: true,
             strict: h.strict,
+            fill: h.fill,
         }
     }
 }
@@ -184,7 +187,7 @@ pub fn padding(s: &Settings) -> i32 {
         0
     }
 }
-fn fill(im: &mut RgbaImage, r: Rect, c: Rgba<u8>) {
+pub fn fill(im: &mut RgbaImage, r: Rect, c: Rgba<u8>) {
     let r = r.clip(Rect::full(im));
     for y in r.y..r.bottom() {
         for x in r.x..r.right() {
@@ -263,10 +266,26 @@ pub fn render(im: &RgbaImage, e: &Edits, s: &Settings) -> RgbaImage {
     let r = e.crop;
     let mut out =
         image::imageops::crop_imm(im, r.x as u32, r.y as u32, r.w as u32, r.h as u32).to_image();
-    for m in &e.masks {
-        if m.enabled && (!m.strict || s.strict) {
-            mask(&mut out, m.r.moved((-r.x, -r.y)), m.kind, s)
-        }
+    let shown = || {
+        e.masks
+            .iter()
+            .filter(|m| m.enabled && (!m.strict || s.strict))
+            .map(|m| (m.r.moved((-r.x, -r.y)), m))
+    };
+    // Placeholders go on last. Masks without one, such as manual ones, stay black.
+    let mut texts = vec![];
+    if s.style == "Replace" {
+        let rects: Vec<_> = shown().map(|(at, _)| at).collect();
+        texts.extend(shown().filter_map(|(at, m)| {
+            let f = m.fill.as_ref()?;
+            Some((at, f, replace::backdrop(&out, at, &rects)))
+        }));
+    }
+    for (at, m) in shown() {
+        mask(&mut out, at, m.kind, s)
+    }
+    for (at, f, bg) in texts {
+        replace::draw(&mut out, at, f, bg)
     }
     let k = (r.w.max(r.h) / 220).clamp(2, 20);
     for l in &e.lines {
@@ -345,9 +364,15 @@ fn pixels_are_overwritten_before_compositing() {
         kind: "API KEY",
         enabled: true,
         strict: false,
+        fill: Some(Fill {
+            text: "sk-EXAMPLE".into(),
+            em: 24.,
+            x: 3.,
+            baseline: 30.,
+        }),
     });
     e.crop = Rect::new(21, 11, 172, 57);
-    for style in ["Blackout", "Pill", "Mosaic"] {
+    for style in ["Blackout", "Pill", "Mosaic", "Replace"] {
         s.style = style.into();
         let result = render(&a, &e, &s);
         assert_eq!(result.dimensions(), (204, 89));

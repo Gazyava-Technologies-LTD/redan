@@ -1,8 +1,12 @@
-//! Offset-based matching. Hits carry only geometry and category names, never the matched text.
+//! Offset-based matching. Hits carry only geometry, category names and fictional placeholders,
+//! never the matched text.
+mod placeholder;
 mod rules;
 #[cfg(test)]
 mod tests;
+pub use placeholder::Fill;
 use regex::{Regex, RegexBuilder};
+use rules::numeric;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -15,6 +19,8 @@ pub struct Word {
     pub height: f32,
 }
 pub type OcrLine = Vec<Word>;
+/// Width of a character in the placeholder font, and in most monospaced fonts, per font size.
+pub const PITCH: f32 = 0.6;
 
 #[derive(Deserialize, Serialize, Clone, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -84,6 +90,8 @@ pub struct Hit {
     pub width: i32,
     pub height: i32,
     pub strict: bool,
+    /// What the Replace style draws. Never holds any of the original text.
+    pub fill: Option<Fill>,
 }
 type Span = (Range<usize>, &'static str);
 type Offsets<'a> = Vec<(Range<usize>, &'a Word)>;
@@ -139,6 +147,7 @@ fn boxed(
             width: r.ceil() as i32 + p - x,
             height: b.ceil() as i32 + p - y,
             strict: kind == "TOKEN",
+            fill: None,
         }
     })
 }
@@ -202,7 +211,8 @@ impl<'a> Detector<'a> {
         Ok(Self { settings, custom })
     }
     pub fn scan(&self, lines: &[OcrLine]) -> Vec<Hit> {
-        let mut out = vec![];
+        let mut out: Vec<Hit> = vec![];
+        let mut values = vec![];
         let mut pem = false;
         let mut wrap: Option<(&Word, &str, bool)> = None;
         for words in lines {
@@ -284,7 +294,23 @@ impl<'a> Detector<'a> {
                     .iter()
                     .any(|(m, _)| m.start <= r.start && m.end >= r.end)
             })) {
-                out.extend(boxed(&text, &offsets, range, kind, self.settings.bleed))
+                let bleed = self.settings.bleed;
+                let Some(mut hit) = boxed(&text, &offsets, range, kind, bleed) else {
+                    continue;
+                };
+                hit.fill = placeholder::metrics(&offsets, range).map(|(em, baseline)| Fill {
+                    text: String::new(),
+                    em,
+                    x: bleed.min(12) as f32,
+                    baseline: baseline - hit.y as f32,
+                });
+                values.push((text[range.clone()].to_owned(), *kind));
+                out.push(hit)
+            }
+        }
+        for (hit, text) in out.iter_mut().zip(placeholder::assign(&values)) {
+            if let Some(f) = &mut hit.fill {
+                f.text = text
             }
         }
         out

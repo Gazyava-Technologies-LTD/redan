@@ -85,6 +85,7 @@ impl Editor {
         let cmd = id.to_owned();
         let hint = match id {
             "eye" => "Toggle mask",
+            "Replace" => "Swap values for placeholders",
             "+" => "Zoom in",
             "-" => "Zoom out",
             "Actual" => "Actual pixels",
@@ -218,16 +219,13 @@ impl Editor {
                         cx,
                     )))
                     .child("Mask style")
-                    .child(
-                        row()
-                            .bg(rgb(p.base))
-                            .rounded(px(3.))
-                            .justify_between()
-                            .children(
-                                ["Blackout", "Pill", "Mosaic"]
-                                    .map(|v| self.button(v, "", v, s.style == v, cx)),
-                            ),
-                    )
+                    .child(col().bg(rgb(p.base)).rounded(px(3.)).children(
+                        [["Blackout", "Pill"], ["Mosaic", "Replace"]].map(|pair| {
+                            row().children(
+                                pair.map(|v| self.button(v, "", v, s.style == v, cx).flex_1()),
+                            )
+                        }),
+                    ))
                     .when(s.style == "Pill", |c| {
                         c.child(self.button("Labels", "Check", "Show labels", s.labels, cx))
                     }),

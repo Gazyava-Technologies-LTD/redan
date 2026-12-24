@@ -38,10 +38,25 @@ Use the panel icon to hide the inspector or the sun and moon icon to cycle throu
 | Review detected text | Crop before sharing |
 | :--- | :--- |
 | [![The Redactions panel lists three matches and offers Blackout, Pill, and Mosaic styles.](docs/images/redactions.png)](docs/images/redactions.png) | [![The Gruvbox editor with a crop selection around the database settings.](docs/images/crop.png)](docs/images/crop.png) |
-| Choose **Blackout**, **Pill**, or **Mosaic**. Pill labels can show what kind of value was hidden. | Drag over the area to keep. Press **Enter** to apply or **Esc** to cancel. |
+| Choose **Blackout**, **Pill**, **Mosaic**, or **Replace**. Pill labels can show what kind of value was hidden. Replace writes a [placeholder](#placeholders) instead. | Drag over the area to keep. Press **Enter** to apply or **Esc** to cancel. |
 
 > [!IMPORTANT]
 > Check the whole image before sharing. OCR can miss small, low-contrast, or split text. Zoom in with **Ctrl+1** and check both ends of each mask.
+
+## Placeholders
+
+The **Replace** mask style swaps each detected value for a fictional one, so a terminal or config screenshot still reads naturally. The same value gets the same placeholder everywhere in the image.
+
+| Detected | Placeholder |
+| :--- | :--- |
+| Email address | `user@example.com`, `user2@example.com` |
+| IP address | `192.0.2.1`, `2001:db8::1` |
+| API key | Same prefix and length, such as `ghp_…EXAMPLE` |
+| Database URL | `postgres://user:password@db.example.com/app` |
+| Card number | Published test numbers, such as `4242 4242 4242 4242` |
+| Username in a path | `user` |
+
+Masks you draw yourself or add with **Find** stay black in this style. Placeholder text shrinks when the original value was shorter.
 
 ## Paste-to-sanitize
 
@@ -85,8 +100,8 @@ Redan runs OCR locally and keeps the original image in memory for undo. It has n
 <details>
 <summary><strong>How masking, detection rules, and local storage work</strong></summary>
 
-- **Export.** Redan overwrites enabled mask rectangles before compositing the frame. Pill uses an opaque base. Mosaic generates blocks independently of the covered pixels. Arrows, outlines, and disabled masks provide no protection. Saving re-encodes the flattened pixels as a PNG.
-- **Recognition.** The OCR provider and Rust detector keep recognized text local. The editor receives categories, pixel rectangles, and the recognized text of the current image, which it keeps in memory for **Find** and discards with the image. Character positions within a word are estimates. Increase redaction bleed if proportional fonts leave edges exposed.
+- **Export.** Redan overwrites enabled mask rectangles before compositing the frame. Pill uses an opaque base. Mosaic generates blocks independently of the covered pixels. Replace fills the mask with the color around it before writing the placeholder, and never reads the covered pixels. Arrows, outlines, and disabled masks provide no protection. Saving re-encodes the flattened pixels as a PNG.
+- **Recognition.** The OCR provider and Rust detector keep recognized text local. The editor receives categories, pixel rectangles, placeholders, and the recognized text of the current image, which it keeps in memory for **Find** and discards with the image. Placeholders carry over only a value’s length, separators, and public prefix. Character positions within a word are estimates. Increase redaction bleed if proportional fonts leave edges exposed.
 - **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules rescans the capture and resets automatic mask positions and visibility. Manual edits, masks added with **Find**, and crops stay in place. If the rescan fails, existing masks and undo history are kept.
 - **Strict mode.** Candidates need at least 20 characters and 3.5 bits of Shannon entropy per character. UUIDs and 40-character hex IDs are exempt by default. Card numbers must pass a Luhn check.
 - **Storage.** Preferences, including blocklist entries and the destination folder, are stored in plaintext in `preferences.json` under the `app.redan.desktop` configuration directory. Avoid storing actual credentials there. Redan writes no temporary screenshots. OS swap, crash dumps, and third-party clipboard managers are outside its control.
@@ -191,6 +206,6 @@ Find installers under `src-tauri/target/release/bundle`. The portable Windows ex
 
 ## License and credits
 
-Icons are from [Lucide](https://lucide.dev/) under the [Lucide license](src-tauri/src/editor/LUCIDE-LICENSE). The compact editor layout draws on the design guidance in [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Icons are from [Lucide](https://lucide.dev/) under the [Lucide license](src-tauri/src/editor/LUCIDE-LICENSE). Placeholders use [JetBrains Mono](https://www.jetbrains.com/lp/mono/) under the [SIL Open Font License](src-tauri/src/editor/fonts/OFL.txt). The compact editor layout draws on the design guidance in [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 Redan is released under the [GNU AGPL-3.0 license](LICENSE).

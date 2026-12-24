@@ -1,11 +1,12 @@
 mod icons;
 pub mod pixels;
+mod replace;
 #[cfg(test)]
 mod tests;
 mod text;
 mod ui;
 use crate::{
-    detector::{self, Detector, Hit, OcrLine, Word},
+    detector::{self, Detector, Fill, Hit, OcrLine, Word},
     Bus, Event, Settings,
 };
 use gpui::{prelude::*, *};
@@ -33,18 +34,24 @@ pub fn sample() -> (RgbaImage, Vec<Hit>) {
         .unwrap()
         .into_rgba8();
     let hits = [
-        (325, 258, 454, "API KEY"),
-        (325, 398, 268, "IP"),
-        (399, 584, 268, "EMAIL"),
+        (325, 258, 454, "API KEY", "sk-RqvU5dTnW8xKbqEXAMPLE", 32.),
+        (325, 398, 268, "IP", "192.0.2.1", 31.),
+        (399, 584, 268, "EMAIL", "user@example.com", 31.),
     ]
     .into_iter()
-    .map(|(x, y, width, kind)| Hit {
+    .map(|(x, y, width, kind, text, baseline)| Hit {
         x,
         y,
         width,
         height: 40,
         kind,
         strict: false,
+        fill: Some(Fill {
+            text: text.into(),
+            em: 31.,
+            x: 3.,
+            baseline,
+        }),
     })
     .collect();
     (im, hits)
@@ -686,7 +693,7 @@ impl Editor {
                 render = true;
                 self.active = None
             }
-            "Blackout" | "Pill" | "Mosaic" => {
+            "Blackout" | "Pill" | "Mosaic" | "Replace" => {
                 self.cfg.style = cmd.into();
                 persist = true;
                 render = true
@@ -855,6 +862,7 @@ impl Editor {
                             kind: "MANUAL",
                             enabled: true,
                             strict: false,
+                            fill: None,
                         });
                         self.tool = "Select".into()
                     }
