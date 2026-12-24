@@ -1,5 +1,6 @@
 mod icons;
 pub mod pixels;
+mod text;
 mod ui;
 use crate::{
     detector::{Detector, Hit},
@@ -88,6 +89,10 @@ pub struct Editor {
     pending: Option<Rect>,
     side: bool,
     field: String,
+    caret: text::Caret,
+    /// How far the active field's text is shifted left to keep the cursor in view.
+    scroll: Pixels,
+    selecting: bool,
     draft: Settings,
     hover: String,
     zoom_scale: f32,
@@ -119,6 +124,9 @@ impl Editor {
             pending: None,
             side: true,
             field: String::new(),
+            caret: Default::default(),
+            scroll: px(0.),
+            selecting: false,
             hover: String::new(),
             zoom_scale: 1.,
         }
@@ -178,6 +186,22 @@ impl Editor {
         self.up(point(px(240.), px(210.)), v, cx);
         self.command("Apply", w, cx);
         assert_eq!(self.edits().crop, Rect::new(0, 0, 400, 300));
+        self.command("Settings", w, cx);
+        self.click_field("Regex patterns", 0, 1, false);
+        for keys in "a c left b home shift-right d".split(' ') {
+            let mut keystroke = Keystroke::parse(keys).unwrap();
+            if keys.len() == 1 {
+                keystroke.key_char = Some(keys.into())
+            }
+            let e = KeyDownEvent {
+                keystroke,
+                is_held: false,
+                prefer_character_input: false,
+            };
+            self.key(&e, w, cx);
+        }
+        assert_eq!(self.draft.patterns, "dbc");
+        self.command("Cancel", w, cx);
         let (image, hits) = sample();
         self.load(Arc::new(image), hits, true, None, cx);
     }
@@ -274,6 +298,31 @@ impl Editor {
             _ => None,
         }
     }
+    fn click_field(&mut self, name: &str, at: usize, clicks: usize, extend: bool) {
+        let extend = extend && self.field == name;
+        if self.field != name {
+            self.field = name.into();
+            self.scroll = px(0.);
+        }
+        let mut caret = self.caret;
+        if let Some(v) = self.field_value() {
+            let i = text::from_shown(v, at);
+            match clicks {
+                2 => caret = text::Caret::word_at(v, i),
+                n if n > 2 => caret = text::Caret::all(v),
+                _ => caret.go(i, extend),
+            }
+        }
+        self.caret = caret;
+        self.selecting = clicks == 1;
+    }
+    fn drag_field(&mut self, at: usize) {
+        let mut caret = self.caret;
+        if let Some(v) = self.field_value() {
+            caret.go(text::from_shown(v, at), true)
+        }
+        self.caret = caret;
+    }
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let ctrl = k.modifiers.control || k.modifiers.platform;
@@ -283,22 +332,26 @@ impl Editor {
             return;
         }
         if self.panel == "Settings" {
+            let mut caret = self.caret;
             if let Some(v) = self.field_value() {
-                if ctrl && key == "v" {
-                    if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                        v.push_str(&t)
+                match key {
+                    "v" if ctrl && !k.modifiers.alt => {
+                        if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
+                            caret.insert(v, &t.replace("\r\n", "\n"))
+                        }
                     }
-                } else if ctrl && key == "a" {
-                    v.clear()
-                } else if key == "backspace" {
-                    v.pop();
-                } else if key == "enter" {
-                    v.push('\n')
-                } else if !ctrl {
-                    if let Some(c) = &k.key_char {
-                        v.push_str(c)
+                    "c" | "x" if ctrl && !k.modifiers.alt => {
+                        let r = caret.range();
+                        if !r.is_empty() {
+                            cx.write_to_clipboard(ClipboardItem::new_string(v[r].to_owned()));
+                            if key == "x" {
+                                caret.insert(v, "")
+                            }
+                        }
                     }
+                    _ => caret.key(v, k, cfg!(target_os = "macos")),
                 }
+                self.caret = caret;
                 cx.notify();
             }
             return;
@@ -471,9 +524,6 @@ impl Editor {
             "IDs" => self.draft.identifiers ^= true,
             "More bleed" => self.draft.bleed = (self.draft.bleed + 1).min(12),
             "Less bleed" => self.draft.bleed = self.draft.bleed.saturating_sub(1),
-            "Private terms" | "Regex patterns" | "Capture shortcut" | "Clipboard shortcut" => {
-                self.field = cmd.into()
-            }
             "Theme" => {
                 let i = ui::THEMES
                     .iter()

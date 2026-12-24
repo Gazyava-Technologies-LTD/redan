@@ -5440,6 +5440,7 @@ dependencies = [
  "tauri-winres",
  "tokio",
  "tray-icon",
+ "unicode-segmentation",
  "windows 0.62.2",
  "xcap",
 ]

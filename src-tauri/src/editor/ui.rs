@@ -262,6 +262,126 @@ impl Editor {
         panel = panel.child(content);
         panel
     }
+    fn text_field(
+        &self,
+        name: &'static str,
+        value: &str,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        const INSET: Pixels = px(8.);
+        let editing = self.field == name;
+        let caret = self.caret;
+        let (shown, color) = if value.is_empty() && !editing {
+            ("Add…".to_owned(), p.muted)
+        } else {
+            (text::shown(value), p.fg)
+        };
+        let marks = editing.then(|| {
+            let r = caret.range();
+            [r.start, r.end, caret.head].map(|i| text::to_shown(value, i))
+        });
+        let view = cx.entity();
+        let input = canvas(
+            {
+                let view = view.clone();
+                move |b, w, cx| {
+                    let style = w.text_style();
+                    let run = TextRun {
+                        len: shown.len(),
+                        font: style.font(),
+                        color: rgb(color).into(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let size = style.font_size.to_pixels(w.rem_size());
+                    let line = w.text_system().shape_line(shown.into(), size, &[run], None);
+                    let marks = marks.map(|m| m.map(|i| line.x_for_index(i)));
+                    let scroll = marks.map_or(px(0.), |[_, _, head]| {
+                        // Leave room for the cursor itself after the last character.
+                        let room = b.size.width - INSET * 2. - px(2.);
+                        view.update(cx, |this, _| {
+                            this.scroll = this
+                                .scroll
+                                .min(line.width() - room)
+                                .min(head)
+                                .max(head - room)
+                                .max(px(0.));
+                            this.scroll
+                        })
+                    });
+                    (
+                        line,
+                        marks,
+                        scroll,
+                        w.insert_hitbox(b, HitboxBehavior::Normal),
+                    )
+                }
+            },
+            move |b, (line, marks, scroll, hitbox), w, cx| {
+                w.set_cursor_style(CursorStyle::IBeam, &hitbox);
+                let height = w.line_height();
+                let origin = point(
+                    b.left() + INSET - scroll,
+                    b.top() + (b.size.height - height) / 2.,
+                );
+                let inner = Bounds::from_corners(
+                    point(b.left() + INSET, b.top()),
+                    point(b.right() - INSET, b.bottom()),
+                );
+                w.with_content_mask(Some(ContentMask { bounds: inner }), |w| {
+                    let bar =
+                        |x, width| Bounds::new(origin + point(x, px(0.)), size(width, height));
+                    if let Some([start, end, _]) = marks {
+                        w.paint_quad(fill(bar(start, end - start), rgba((p.blue << 8) | 80)));
+                    }
+                    let _ = line.paint(origin, height, TextAlign::Left, None, w, cx);
+                    if let Some([_, _, head]) = marks {
+                        w.paint_quad(fill(bar(head, px(1.)), rgb(p.accent)));
+                    }
+                });
+                let index = move |x: Pixels| line.closest_index_for_x(x - origin.x);
+                w.on_mouse_event({
+                    let (view, index) = (view.clone(), index.clone());
+                    move |e: &MouseDownEvent, phase, w, cx| {
+                        if phase.bubble()
+                            && e.button == MouseButton::Left
+                            && hitbox.is_hovered_at(e.position, w)
+                        {
+                            view.update(cx, |this, cx| {
+                                let at = index(e.position.x);
+                                this.click_field(name, at, e.click_count, e.modifiers.shift);
+                                cx.notify()
+                            })
+                        }
+                    }
+                });
+                if editing {
+                    w.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                        if phase.bubble() {
+                            view.update(cx, |this, cx| {
+                                this.selecting &= e.pressed_button == Some(MouseButton::Left);
+                                if this.selecting {
+                                    this.drag_field(index(e.position.x));
+                                    cx.notify()
+                                }
+                            })
+                        }
+                    });
+                }
+            },
+        );
+        div()
+            .flex_none()
+            .w(px(308.))
+            .h(px(25.))
+            .rounded(px(3.))
+            .bg(rgb(p.base))
+            .border_1()
+            .border_color(rgb(if editing { p.accent } else { p.base }))
+            .child(input.size_full())
+    }
     fn settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.draft;
         let mut c = col()
@@ -327,38 +447,17 @@ impl Editor {
             ("Private terms", &s.literals),
             ("Regex patterns", &s.patterns),
         ] {
-            let editing = self.field == t;
             c = c.child(
-                row().child(t).child(space()).child(
-                    self.button(
-                        t,
-                        "",
-                        &format!(
-                            "{}{}",
-                            val.replace('\n', "   "),
-                            if editing {
-                                "|"
-                            } else if val.is_empty() {
-                                "Add…"
-                            } else {
-                                ""
-                            }
-                        ),
-                        editing,
-                        cx,
-                    )
-                    .bg(rgb(p.base))
-                    .w(px(308.))
-                    .overflow_hidden()
-                    .justify_end()
-                    .whitespace_nowrap(),
-                ),
+                row()
+                    .child(t)
+                    .child(space())
+                    .child(self.text_field(t, val, p, cx)),
             );
         }
         c.child(
             div()
                 .text_color(rgb(p.muted))
-                .child("One term or pattern per line. Use Ctrl or Cmd + A to clear a field."),
+                .child("One term or pattern per line. Use Ctrl or Cmd + A to select all."),
         )
         .child(
             row().children(
