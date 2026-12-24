@@ -782,6 +782,8 @@ impl Editor {
             }
             "+" | "-" => self.change_zoom(if cmd == "+" { 1.2 } else { 1. / 1.2 }),
             "Minimize" => w.minimize_window(),
+            // On Windows the system handles this button, see `ui.rs`.
+            "Maximize" if cfg!(target_os = "windows") => {}
             "Maximize" => w.zoom_window(),
             "Close" => self.send(Event::Dismiss),
             "Quit" => self.send(Event::Quit),

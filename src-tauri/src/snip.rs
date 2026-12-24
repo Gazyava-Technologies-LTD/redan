@@ -42,6 +42,9 @@ pub async fn open(
                     window_bounds: Some(WindowBounds::Fullscreen(monitor.bounds())),
                     display_id: Some(monitor.id()),
                     titlebar: None,
+                    // Keeps the overlay above the other windows and off the taskbar.
+                    #[cfg(target_os = "windows")]
+                    kind: WindowKind::PopUp,
                     ..Default::default()
                 },
                 move |w, cx| {
@@ -66,6 +69,23 @@ pub async fn open(
             .await;
         if let Ok(h) = result {
             windows.push(h)
+        }
+    }
+    // A shortcut or tray click leaves another app in front, so the overlay has to
+    // ask for the keyboard. With several displays, the one under the pointer gets it.
+    #[cfg(target_os = "windows")]
+    {
+        let mut front = windows.first().copied();
+        for h in &windows {
+            let hovered = h.update(cx, |_, w, _| {
+                Bounds::new(Point::default(), w.viewport_size()).contains(&w.mouse_position())
+            });
+            if hovered.unwrap_or(false) {
+                front = Some(*h)
+            }
+        }
+        if let Some(h) = front {
+            let _ = h.update(cx, |_, w, _| w.activate_window());
         }
     }
     windows

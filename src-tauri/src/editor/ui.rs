@@ -58,6 +58,22 @@ fn col() -> Div {
 fn space() -> Div {
     div().flex_1()
 }
+/// Lets the user move the window by dragging this area, and maximize or restore
+/// it with a double click.
+fn movable(area: Div) -> Div {
+    // `start_window_move` does nothing on Windows, where the system moves the
+    // window itself once it knows which area is the title bar.
+    if cfg!(target_os = "windows") {
+        return area.window_control_area(WindowControlArea::Drag);
+    }
+    area.on_mouse_down(MouseButton::Left, |ev, w, _| {
+        if ev.click_count == 2 {
+            w.zoom_window()
+        } else {
+            w.start_window_move()
+        }
+    })
+}
 fn icon(name: &'static str) -> Svg {
     svg().path(name).size(px(14.)).flex_none()
 }
@@ -604,20 +620,13 @@ impl Render for Editor {
             .h(px(28.))
             .when(cfg!(target_os = "macos"), |b| b.pl(px(82.)))
             .child(
-                row()
+                movable(row())
                     .flex_1()
                     .gap(px(8.))
                     .h_full()
                     .child(logo(2.))
                     .child(mono().child("Redan"))
-                    .child(mono().text_color(rgb(p.muted)).child("/ editor"))
-                    .on_mouse_down(MouseButton::Left, |ev, w, _| {
-                        if ev.click_count == 2 {
-                            w.zoom_window()
-                        } else {
-                            w.start_window_move()
-                        }
-                    }),
+                    .child(mono().text_color(rgb(p.muted)).child("/ editor")),
             );
         for (id, ic) in [
             ("Settings", "Settings"),
@@ -630,7 +639,12 @@ impl Render for Editor {
             if cfg!(target_os = "macos") && id == "Minimize" {
                 break;
             }
-            title = title.child(self.button(id, ic, "", false, cx));
+            let mut button = self.button(id, ic, "", false, cx);
+            // `zoom_window` can only maximize on Windows. The system button also restores.
+            if cfg!(target_os = "windows") && id == "Maximize" {
+                button = button.window_control_area(WindowControlArea::Max);
+            }
+            title = title.child(button);
         }
         let mut tools = bar()
             .h(px(32.))
@@ -952,7 +966,16 @@ impl Render for Editor {
                 .flex()
                 .items_center()
                 .justify_center()
-                .occlude();
+                .occlude()
+                // The shade covers the title bar, so keep the window movable above it.
+                .child(
+                    movable(div())
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w_full()
+                        .h(px(28.)),
+                );
             if self.panel == "Settings" {
                 shade = shade.child(self.settings(p, cx))
             } else {
