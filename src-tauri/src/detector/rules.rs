@@ -121,6 +121,13 @@ pub fn find(text: &str, s: &Settings, pem: &mut bool) -> Vec<Span> {
         re!(r#"(?i)\b[a-z][a-z0-9+]*:{1,2}//[^/\s@]*:[^/\s]+@[^\s"']+"#),
         "URI",
     );
+    // Vision reads the colons as quotes and dots, and a slash as a letter.
+    add(
+        re!(
+            r#"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?)\s?[:;.,'’]{1,3}\s?(?:/[/l1I|]?|[l1I|]/)\s?[^\s@]*\s?[^\s@]*@[^\s"]+"#
+        ),
+        "URI",
+    );
     if s.email {
         add(
             re!(r"(?i)[\w.%+|-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+"),

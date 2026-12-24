@@ -193,6 +193,30 @@ fn database_login_that_ocr_skipped() {
         .is_empty());
 }
 #[test]
+fn database_url_with_misread_punctuation() {
+    // What Vision returned for postgres://admin:hunter2pass@db.orbit.dev:5432/app.
+    let line = [
+        ("b", 29., 6.),
+        ("postgres'.", 46., 71.),
+        ("/l", 123., 12.),
+        ("admin'.", 139., 46.),
+        ("hunter2pass@db.", 189., 122.),
+        ("orbit.", 315., 46.),
+        ("dev.'", 366., 29.),
+        ("5432/app", 399., 65.),
+        ("ok", 475., 15.),
+    ]
+    .map(|(text, x, width)| Word {
+        width,
+        ..word(text, x)
+    });
+    let hits = Detector::new(&Settings::default())
+        .unwrap()
+        .scan(&[line.to_vec()]);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!((hits[0].kind, hits[0].x, hits[0].width), ("URI", 43, 424));
+}
+#[test]
 fn custom_terms_split_by_ocr() {
     let lines = [split(&[("to", 0.), ("maya.", 1.3), ("lindqvist", 0.6)])];
     let s = Settings {

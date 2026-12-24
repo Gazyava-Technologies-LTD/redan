@@ -39,7 +39,7 @@ rustPlatform.buildRustPackage {
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ../tests/email.png
+      ../tests/email.png ../tests/split.png
       ../src-tauri/src ../src-tauri/build.rs ../src-tauri/icons
       ../src-tauri/tauri.conf.json
       ../src-tauri/Cargo.toml ../src-tauri/Cargo.lock
