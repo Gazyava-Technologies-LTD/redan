@@ -10,7 +10,30 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that every version matches, including the tag
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' src-tauri/Cargo.toml)
+          test -n "$version"
+          check() {
+            if [ "$2" != "$version" ]; then
+              echo "::error::$1 is $2 but src-tauri/Cargo.toml is $version"
+              exit 1
+            fi
+          }
+          check package.json "$(jq -r .version package.json)"
+          check src-tauri/tauri.conf.json "$(jq -r .version src-tauri/tauri.conf.json)"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then check "The tag" "${GITHUB_REF_NAME#v}"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: [version]
     strategy:
       fail-fast: false
       matrix:
@@ -97,14 +120,10 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('src-tauri/target/release/redan') != '' }}
         run: timeout 75 dbus-run-session -- bash tests/wayland.sh ./src-tauri/target/release/redan
 
-  release:
-    needs: [package]
-    if: startsWith(github.ref, 'refs/tags/v')
+  # Runs on every push and pull request, so a tag is not the first test of these steps.
+  collect:
+    needs: [version, package]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -112,19 +131,70 @@ jobs:
           path: packages
           merge-multiple: true
       - name: Collect packages and checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir release
           find packages -type f \( -name '*.exe' -o -name '*.deb' -o -name '*.dmg' \) -exec cp {} release/ \;
           cd release
-          mv redan.exe "Redan_${GITHUB_REF_NAME#v}_x64-portable.exe"
-          sha256sum *.exe *.deb *.dmg > SHA256SUMS
+          mv redan.exe "Redan_${VERSION}_x64-portable.exe"
+          printf '%s\n' \
+            "Redan_${VERSION}_aarch64.dmg" \
+            "Redan_${VERSION}_amd64.deb" \
+            "Redan_${VERSION}_x64-portable.exe" \
+            "Redan_${VERSION}_x64-setup.exe" > "$RUNNER_TEMP/expected"
+          printf '%s\n' * | LC_ALL=C sort | diff "$RUNNER_TEMP/expected" -
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          if-no-files-found: error
+          path: release/*
+
+  release:
+    needs: [collect]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release
       - name: Sign build provenance with GitHub OIDC
+        id: attest
         uses: actions/attest@v4
         with:
           subject-path: "release/*"
-      - name: Create draft release
+      - name: Verify the provenance of every file
         env:
-          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then exit 0; fi
-          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+          for file in release/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --bundle "$BUNDLE" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/desktop.yml" --source-ref "$GITHUB_REF"
+          done
+      - name: Create or refresh the draft release
+        run: |
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2> /dev/null || true)
+          case "$draft" in
+            "") gh release create "$GITHUB_REF_NAME" release/* --verify-tag --draft --generate-notes ;;
+            true) gh release upload "$GITHUB_REF_NAME" release/* --clobber ;;
+            *)
+              echo "::error::$GITHUB_REF_NAME is already published, so its files were left alone and do not match this run's provenance."
+              exit 1
+              ;;
+          esac
+      - name: Check that the draft holds exactly the signed files
+        run: |
+          (cd release && sha256sum -- * | awk '{print "sha256:" $1, $2}' | LC_ALL=C sort) > signed
+          gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[] | "\(.digest) \(.name)"' | LC_ALL=C sort > drafted
+          diff signed drafted
