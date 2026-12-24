@@ -8,14 +8,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_x64-setup.exe"><img src="docs/images/installer.svg" width="173" alt="Download the Windows installer"></a>
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_x64-portable.exe"><img src="docs/images/portable.svg" width="144" alt="Download the portable EXE"></a>
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_amd64.deb"><img src="docs/images/linux.svg" width="144" alt="Download the Linux .deb for AMD64"></a>
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_aarch64.dmg"><img src="docs/images/macos.svg" width="144" alt="Download the macOS .dmg for Apple Silicon"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_x64-setup.exe"><img src="docs/images/installer.svg" width="173" alt="Download the Windows installer"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_x64-portable.exe"><img src="docs/images/portable.svg" width="144" alt="Download the portable EXE"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_amd64.deb"><img src="docs/images/linux.svg" width="144" alt="Download the Linux .deb for AMD64"></a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_aarch64.dmg"><img src="docs/images/macos.svg" width="144" alt="Download the macOS .dmg for Apple Silicon"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/tag/v0.5.1">v0.5.1</a> · <a href="#downloads">System requirements</a> · <a href="#wayland">Wayland</a> · <a href="#nixos">NixOS</a> · <a href="#build-from-source">Build from source</a>
+  <a href="https://github.com/Gazyava-Technologies-LTD/redan/releases/tag/v0.5.2">v0.5.2</a> · <a href="#downloads">System requirements</a> · <a href="#wayland">Wayland</a> · <a href="#nixos">NixOS</a> · <a href="#build-from-source">Build from source</a>
 </p>
 
 <picture>
@@ -141,9 +141,9 @@ To make your own, open **Settings** and choose **New**, or change a detector on 
 
 | Platform | Download | Requirements |
 | --- | --- | --- |
-| Windows x64 | [Installer](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_x64-setup.exe) or [portable EXE](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_x64-portable.exe) | Windows OCR with a language pack. Both builds are unsigned. |
-| Linux x86_64 | [Debian / Ubuntu .deb](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_amd64.deb) | Ubuntu 24.04+ or Debian 13+, X11 or [Wayland](#wayland), a Vulkan driver, and Tesseract. |
-| macOS 12+ · Apple Silicon | [Disk image .dmg](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.1/Redan_0.5.1_aarch64.dmg) | Drag Redan into Applications and allow Screen Recording for capture. Uses Apple Vision. This build is not notarized. |
+| Windows x64 | [Installer](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_x64-setup.exe) or [portable EXE](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_x64-portable.exe) | Windows OCR with a language pack. Both builds are unsigned. |
+| Linux x86_64 | [Debian / Ubuntu .deb](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_amd64.deb) | Ubuntu 24.04+ or Debian 13+, X11 or [Wayland](#wayland), a Vulkan driver, and Tesseract. |
+| macOS 12+ · Apple Silicon | [Disk image .dmg](https://github.com/Gazyava-Technologies-LTD/redan/releases/download/v0.5.2/Redan_0.5.2_aarch64.dmg) | Drag Redan into Applications and allow Screen Recording for capture. Uses Apple Vision. This build is not notarized. |
 | NixOS x86_64 | [Nix flake](#nixos) | Includes the Linux runtime dependencies and English OCR. |
 
 ### Wayland
@@ -163,7 +163,7 @@ On desktops with the [GlobalShortcuts portal](https://flatpak.github.io/xdg-desk
 From the folder containing the downloaded package, run
 
 ```sh
-sudo apt install ./Redan_0.5.1_amd64.deb
+sudo apt install ./Redan_0.5.2_amd64.deb
 ```
 
 ### NixOS
