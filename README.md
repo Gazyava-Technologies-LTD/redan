@@ -97,12 +97,24 @@ Redan runs OCR locally and keeps the original image in memory for undo. It has n
 
 **What gets detected?** Provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Regex patterns**.
 
+### Redaction profiles
+
+Switch profiles from the shield button next to **Capture**. The clipboard shortcut uses the same profile. Every profile masks credentials, private terms, and regex patterns.
+
+| Profile | Also masks |
+| --- | --- |
+| **Developer** | Email addresses, IP addresses, and usernames in paths. Skips card numbers, because long IDs in logs can look like them. |
+| **Personal** (default) | Everything in Developer, plus payment card numbers. |
+| **Streaming** | Everything in Personal, plus strict mode, UUIDs, and 40-character hex IDs. |
+
+To make your own, open **Settings** and choose **New**, or change a detector on a preset to start a custom copy. You can keep up to eight. Custom profiles also remember strict mode. On a preset, turning strict mode on or off lasts until you switch profiles.
+
 <details>
 <summary><strong>How masking, detection rules, and local storage work</strong></summary>
 
 - **Export.** Redan overwrites enabled mask rectangles before compositing the frame. Pill uses an opaque base. Mosaic generates blocks independently of the covered pixels. Replace fills the mask with the color around it before writing the placeholder, and never reads the covered pixels. Arrows, outlines, and disabled masks provide no protection. Saving re-encodes the flattened pixels as a PNG.
 - **Recognition.** The OCR provider and Rust detector keep recognized text local. The editor receives categories, pixel rectangles, placeholders, and the recognized text of the current image, which it keeps in memory for **Find** and discards with the image. Placeholders carry over only a value’s length, separators, and public prefix. Character positions within a word are estimates. Increase redaction bleed if proportional fonts leave edges exposed.
-- **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules rescans the capture and resets automatic mask positions and visibility. Manual edits, masks added with **Find**, and crops stay in place. If the rescan fails, existing masks and undo history are kept.
+- **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules or switching to a profile with different rules rescans the capture and resets automatic mask positions and visibility. Manual edits, masks added with **Find**, and crops stay in place. If the rescan fails, existing masks and undo history are kept.
 - **Strict mode.** Candidates need at least 20 characters and 3.5 bits of Shannon entropy per character. UUIDs and 40-character hex IDs are exempt by default. Card numbers must pass a Luhn check.
 - **Storage.** Preferences, including blocklist entries and the destination folder, are stored in plaintext in `preferences.json` under the `app.redan.desktop` configuration directory. Avoid storing actual credentials there. Redan writes no temporary screenshots. OS swap, crash dumps, and third-party clipboard managers are outside its control.
 

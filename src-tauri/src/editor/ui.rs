@@ -1,4 +1,5 @@
 use super::*;
+use crate::detector::Profile;
 pub(super) const THEMES: [&str; 6] = [
     "Carbon",
     "Graphite",
@@ -96,6 +97,8 @@ impl Editor {
             "Find" => "Find and redact",
             _ if id.starts_with("eye:") => "Toggle mask",
             _ if id.starts_with("focus:") => "Inspect mask",
+            _ if id.starts_with("profile:") || id.starts_with("preset:") => "Switch profile",
+            "Profile" => "Switch redaction profile",
             _ => id,
         }
         .to_owned();
@@ -423,6 +426,10 @@ impl Editor {
     }
     fn settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.draft;
+        let custom = match s.profile {
+            Profile::Custom(i) => s.custom.get(i).map(|c| c.name.clone()),
+            _ => None,
+        };
         let mut c = col()
             .gap(px(12.))
             .p(px(18.))
@@ -499,7 +506,16 @@ impl Editor {
                 .child("One term or pattern per line. Use Ctrl or Cmd + A to select all."),
         )
         .child(
-            row().children(
+            row()
+                .flex_wrap()
+                .child(div().mr(px(5.)).child("Profile"))
+                .children(s.profiles().into_iter().enumerate().map(|(i, (id, name))| {
+                    self.button(&format!("preset:{i}"), "", name, id == s.profile, cx)
+                }))
+                .child(self.button("New profile", "Plus", "New", false, cx)),
+        )
+        .child(
+            row().flex_wrap().children(
                 [
                     ("Email", s.email),
                     ("IPv4", s.ipv4),
@@ -511,6 +527,13 @@ impl Editor {
                 .map(|(t, b)| self.button(t, if b { "Check" } else { "" }, t, b, cx)),
             ),
         )
+        .children(custom.map(|name| {
+            row()
+                .child("Profile name")
+                .child(space())
+                .child(self.button("Delete profile", "Trash2", "", false, cx))
+                .child(self.text_field("Profile name", &name, p, cx))
+        }))
         .child(
             row()
                 .child("Mask bleed")
@@ -826,6 +849,24 @@ impl Render for Editor {
             )
             .child(space())
             .child(
+                self.button(
+                    "Profile",
+                    "ShieldCheck",
+                    if width >= 700. {
+                        self.cfg.profile_name()
+                    } else {
+                        ""
+                    },
+                    false,
+                    cx,
+                )
+                .child(icon("ChevronDown").text_color(rgb(p.muted)))
+                .border_1()
+                .border_color(rgb(p.line))
+                .h(px(32.))
+                .px(px(12.)),
+            )
+            .child(
                 self.button("Capture", "Scan", "Capture", false, cx)
                     .child(icon("ChevronDown").text_color(rgb(p.muted)))
                     .border_1()
@@ -914,6 +955,53 @@ impl Render for Editor {
             if self.panel == "Settings" {
                 shade = shade.child(self.settings(p, cx))
             } else {
+                let menu = col()
+                    .absolute()
+                    .bottom(px(54.))
+                    .gap(px(4.))
+                    .bg(rgb(p.panel))
+                    .p(px(6.))
+                    .border_1()
+                    .border_color(rgb(p.line))
+                    .rounded(px(4.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                let menu = if self.panel == "Profile" {
+                    menu.right(px(329.))
+                        .children(self.cfg.profiles().into_iter().enumerate().map(
+                            |(i, (id, name))| {
+                                let on = id == self.cfg.profile;
+                                self.button(&format!("profile:{i}"), "", name, on, cx)
+                                    .justify_start()
+                            },
+                        ))
+                        .child(
+                            self.button("Edit profiles", "Settings", "Edit profiles", false, cx)
+                                .justify_start(),
+                        )
+                } else {
+                    menu.right(px(174.)).children(
+                        [
+                            ("Region", "Scan"),
+                            ("Window", "AppWindow"),
+                            ("Screen", "Monitor"),
+                            ("Sanitize", "Zap"),
+                        ]
+                        .map(|(id, ic)| {
+                            self.button(
+                                id,
+                                ic,
+                                if id == "Sanitize" {
+                                    "Sanitize clipboard"
+                                } else {
+                                    id
+                                },
+                                false,
+                                cx,
+                            )
+                            .justify_start()
+                        }),
+                    )
+                };
                 shade = shade
                     .on_mouse_down(
                         MouseButton::Left,
@@ -922,41 +1010,7 @@ impl Render for Editor {
                             cx.notify()
                         }),
                     )
-                    .child(
-                        col()
-                            .absolute()
-                            .bottom(px(54.))
-                            .right(px(174.))
-                            .gap(px(4.))
-                            .bg(rgb(p.panel))
-                            .p(px(6.))
-                            .border_1()
-                            .border_color(rgb(p.line))
-                            .rounded(px(4.))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .children(
-                                [
-                                    ("Region", "Scan"),
-                                    ("Window", "AppWindow"),
-                                    ("Screen", "Monitor"),
-                                    ("Sanitize", "Zap"),
-                                ]
-                                .map(|(id, ic)| {
-                                    self.button(
-                                        id,
-                                        ic,
-                                        if id == "Sanitize" {
-                                            "Sanitize clipboard"
-                                        } else {
-                                            id
-                                        },
-                                        false,
-                                        cx,
-                                    )
-                                    .justify_start()
-                                }),
-                            ),
-                    )
+                    .child(menu)
             }
             root = root.child(shade);
         }

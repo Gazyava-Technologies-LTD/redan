@@ -1,10 +1,12 @@
 //! Offset-based matching. Hits carry only geometry, category names and fictional placeholders,
 //! never the matched text.
 mod placeholder;
+mod profiles;
 mod rules;
 #[cfg(test)]
 mod tests;
 pub use placeholder::Fill;
+pub use profiles::{Custom, Profile, Rules};
 use regex::{Regex, RegexBuilder};
 use rules::numeric;
 use serde::{Deserialize, Serialize};
@@ -50,6 +52,8 @@ pub struct Settings {
     pub bg: u32,
     pub labels: bool,
     pub stroke: String,
+    pub profile: Profile,
+    pub custom: Vec<Custom>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -79,6 +83,8 @@ impl Default for Settings {
             bg: 8,
             labels: true,
             stroke: "#ff565e".into(),
+            profile: Profile::Personal,
+            custom: vec![],
         }
     }
 }

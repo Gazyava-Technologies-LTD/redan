@@ -1,4 +1,5 @@
 use super::*;
+use crate::detector::Profile;
 // `gpui::*` also exports a `test` macro, and `#[gpui::test]` expands to a plain `#[test]`.
 use core::prelude::v1::test;
 
@@ -266,5 +267,23 @@ fn sample_text_lines_up_with_its_masks(cx: &mut TestAppContext) {
                 "{term}: {found:?} {mask:?}"
             );
         }
+    });
+}
+
+#[gpui::test]
+fn switching_profiles_rescans_only_when_detectors_change(cx: &mut TestAppContext) {
+    edited(cx).update(cx, |v, cx| {
+        v.busy = false;
+        let before = rects(v);
+        let mut next = v.cfg.clone();
+        next.choose(Profile::Streaming);
+        assert!(v.configure(next.clone(), String::new(), cx));
+        // Export stays blocked, and the old masks stay up, until the scan returns.
+        assert!(v.busy && v.cfg.strict);
+        assert_eq!(rects(v), before);
+        v.busy = false;
+        next.strict = false;
+        assert!(!v.configure(next, String::new(), cx));
+        assert!(!v.busy);
     });
 }

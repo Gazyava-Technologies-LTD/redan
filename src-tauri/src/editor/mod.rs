@@ -6,7 +6,7 @@ mod tests;
 mod text;
 mod ui;
 use crate::{
-    detector::{self, Detector, Fill, Hit, OcrLine, Word},
+    detector::{self, Detector, Fill, Hit, OcrLine, Rules, Word},
     Bus, Event, Settings,
 };
 use gpui::{prelude::*, *};
@@ -303,6 +303,21 @@ impl Editor {
         self.reset();
         self.refresh(cx);
     }
+    /// Use new settings. Returns whether the image needs a new scan.
+    pub fn configure(&mut self, next: Settings, note: String, cx: &mut Context<Self>) -> bool {
+        let scan = !self.demo && !self.cfg.same_scan(&next);
+        self.cfg = next;
+        self.panel.clear();
+        if !self.finding {
+            self.field.clear();
+        }
+        self.note = note;
+        // The selected mask may be one that only strict mode shows.
+        self.active = None;
+        self.busy = scan;
+        self.refresh(cx);
+        scan
+    }
     fn send(&self, e: Event) {
         let _ = self.tx.try_send(e);
     }
@@ -417,6 +432,14 @@ impl Editor {
             self.commit(e, cx)
         }
     }
+    fn edit_draft_profiles(&mut self, f: impl FnOnce(&mut Settings) -> Result<(), String>) {
+        self.note = f(&mut self.draft).err().unwrap_or_default();
+        // The name field now belongs to another profile, or is gone.
+        self.field.clear();
+    }
+    fn edit_draft(&mut self, change: impl FnOnce(&mut Rules)) {
+        self.edit_draft_profiles(|s| s.edit_rules(change))
+    }
     fn field_value(&mut self) -> Option<&mut String> {
         match self.field.as_str() {
             "Capture shortcut" => Some(&mut self.draft.shortcut),
@@ -424,6 +447,7 @@ impl Editor {
             "Private terms" => Some(&mut self.draft.literals),
             "Regex patterns" => Some(&mut self.draft.patterns),
             "Find" => Some(&mut self.query),
+            "Profile name" => self.draft.active_custom().map(|c| &mut c.name),
             _ => None,
         }
     }
@@ -532,7 +556,7 @@ impl Editor {
         let mut persist = false;
         let mut render = false;
         self.hover.clear();
-        if self.panel == "Capture" && cmd != "Capture" {
+        if ["Capture", "Profile"].contains(&self.panel.as_str()) && self.panel != cmd {
             self.panel.clear()
         }
         match cmd {
@@ -591,8 +615,8 @@ impl Editor {
                     self.commit(e, cx)
                 }
             }
-            "Capture" => {
-                if self.panel == "Capture" {
+            "Capture" | "Profile" => {
+                if self.panel == cmd {
                     self.panel.clear()
                 } else {
                     self.panel = cmd.into()
@@ -648,9 +672,10 @@ impl Editor {
                     };
                 }
             }
-            "Settings" => {
+            // Buttons on screen together need different ids to be clickable.
+            "Settings" | "Edit profiles" => {
                 self.note.clear();
-                self.panel = cmd.into();
+                self.panel = "Settings".into();
                 self.draft = self.cfg.clone();
                 self.close_find()
             }
@@ -661,21 +686,27 @@ impl Editor {
             }
             "Ask each time" => self.draft.folder.clear(),
             "Save settings" => {
-                if let Err(s) = Detector::new(&self.draft) {
+                let checked = self.draft.check_names();
+                if let Err(s) = checked.and_then(|_| Detector::new(&self.draft).map(|_| ())) {
                     self.note = s;
                     cx.notify();
                     return;
                 }
-                self.send(Event::Configure(self.draft.clone()));
+                self.send(Event::Configure(Box::new(self.draft.clone())));
             }
             "Global capture" => self.draft.shortcut_enabled ^= true,
             "Global sanitize" => self.draft.sanitize_enabled ^= true,
-            "Email" => self.draft.email ^= true,
-            "IPv4" => self.draft.ipv4 ^= true,
-            "IPv6" => self.draft.ipv6 ^= true,
-            "Cards" => self.draft.cards ^= true,
-            "Paths" => self.draft.paths ^= true,
-            "IDs" => self.draft.identifiers ^= true,
+            "Email" => self.edit_draft(|r| r.email ^= true),
+            "IPv4" => self.edit_draft(|r| r.ipv4 ^= true),
+            "IPv6" => self.edit_draft(|r| r.ipv6 ^= true),
+            "Cards" => self.edit_draft(|r| r.cards ^= true),
+            "Paths" => self.edit_draft(|r| r.paths ^= true),
+            "IDs" => self.edit_draft(|r| r.identifiers ^= true),
+            "New profile" => self.edit_draft_profiles(Settings::add_custom),
+            "Delete profile" => self.edit_draft_profiles(|s| {
+                s.delete_custom();
+                Ok(())
+            }),
             "More bleed" => self.draft.bleed = (self.draft.bleed + 1).min(12),
             "Less bleed" => self.draft.bleed = self.draft.bleed.saturating_sub(1),
             "Theme" => {
@@ -689,6 +720,7 @@ impl Editor {
             "Inspector" => self.side ^= true,
             "Strict" => {
                 self.cfg.strict ^= true;
+                self.cfg.remember();
                 persist = true;
                 render = true;
                 self.active = None
@@ -755,7 +787,20 @@ impl Editor {
             _ => {
                 if let Some((op, n)) = cmd.split_once(':') {
                     if let Ok(i) = n.parse::<usize>() {
-                        if i < e.masks.len() {
+                        if op == "profile" {
+                            if self.busy {
+                                self.note = "Finish the scan before switching profiles".into()
+                            } else if let Some((p, _)) = self.cfg.profiles().get(i) {
+                                self.send(Event::Profile(*p))
+                            }
+                        } else if op == "preset" {
+                            if let Some((p, _)) = self.draft.profiles().get(i).copied() {
+                                self.edit_draft_profiles(|s| {
+                                    s.choose(p);
+                                    Ok(())
+                                })
+                            }
+                        } else if i < e.masks.len() {
                             if op == "eye" {
                                 self.toggle(i, cx)
                             } else {

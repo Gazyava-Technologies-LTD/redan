@@ -305,3 +305,124 @@ fn hits_carry_placeholders_without_the_original() {
     assert_eq!(hits[0].fill, hits[2].fill);
     assert!(!format!("{hits:?}").contains("corp"));
 }
+fn found(s: &Settings, text: &str) -> Vec<&'static str> {
+    let hits = Detector::new(s).unwrap().scan(&[vec![word(text, 0.)]]);
+    let shown = hits.iter().filter(|h| !h.strict || s.strict);
+    shown.map(|h| h.kind).collect()
+}
+#[test]
+fn presets() {
+    let text =
+        "a@example.org 127.0.0.1 card 4111-1111-1111-1111 0aQ3tFn9sYx4u7x+d/eAfB2K sk-ant-testabc";
+    let mut s = Settings::default();
+    for (profile, kinds) in [
+        (Profile::Developer, vec!["EMAIL", "IP", "API KEY"]),
+        (Profile::Personal, vec!["EMAIL", "IP", "CARD", "API KEY"]),
+        (
+            Profile::Streaming,
+            vec!["EMAIL", "IP", "CARD", "API KEY", "TOKEN"],
+        ),
+    ] {
+        s.choose(profile);
+        assert_eq!(found(&s, text), kinds, "{profile:?}");
+    }
+    assert!(!s.same_scan(&Settings::default()));
+    let strict = Settings {
+        strict: true,
+        ..Settings::default()
+    };
+    assert!(strict.same_scan(&Settings::default()));
+}
+#[test]
+fn every_profile_masks_credentials_and_private_terms() {
+    let mut s = Settings {
+        literals: "Acme".into(),
+        ..Default::default()
+    };
+    s.add_custom().unwrap();
+    s.edit_rules(|r| {
+        *r = Rules {
+            email: false,
+            ipv4: false,
+            ipv6: false,
+            cards: false,
+            paths: false,
+            identifiers: false,
+            strict: false,
+        }
+    })
+    .unwrap();
+    for (profile, _) in s.clone().profiles() {
+        s.choose(profile);
+        assert_eq!(found(&s, "Acme sk-ant-testabc"), ["CUSTOM", "API KEY"]);
+    }
+}
+#[test]
+fn changing_a_preset_starts_a_custom_profile() {
+    let mut s = Settings::default();
+    s.edit_rules(|r| r.email = false).unwrap();
+    assert_eq!(
+        (s.profile, s.profile_name()),
+        (Profile::Custom(0), "Custom")
+    );
+    s.edit_rules(|r| r.paths = false).unwrap();
+    assert_eq!(s.custom.len(), 1);
+    s.choose(Profile::Streaming);
+    assert!(s.email && s.paths && s.strict);
+    // Strict mode can be switched off without leaving the preset.
+    s.strict = false;
+    s.remember();
+    assert_eq!(s.profile, Profile::Streaming);
+    s.edit_rules(|r| r.cards = false).unwrap();
+    assert_eq!(s.profile_name(), "Custom 2");
+    s.choose(Profile::Custom(0));
+    assert!(!s.email && !s.paths && s.cards);
+    s.delete_custom();
+    assert_eq!((s.profile, s.custom.len()), (Profile::Personal, 1));
+    assert!(s.email && s.paths);
+    while s.add_custom().is_ok() {}
+    assert_eq!(s.custom.len(), 8);
+    s.choose(Profile::Personal);
+    assert!(s.edit_rules(|r| r.email = false).is_err());
+    assert!(s.email);
+}
+#[test]
+fn profile_names() {
+    let mut s = Settings::default();
+    s.add_custom().unwrap();
+    for (name, ok) in [
+        ("  Work \n laptop ", true),
+        (" ", false),
+        ("streaming", false),
+        ("abcdefghijklmnopqrstuvwxyz", false),
+    ] {
+        s.custom[0].name = name.into();
+        assert_eq!(s.check_names().is_ok(), ok, "{name}");
+        if ok {
+            assert_eq!(s.custom[0].name, "Work laptop");
+        }
+    }
+}
+#[test]
+fn preferences_without_profiles_keep_their_detectors() {
+    let load = |json: &str| {
+        let mut s: Settings = serde_json::from_str(json).unwrap();
+        s.settle();
+        s
+    };
+    assert_eq!(load("{}").profile, Profile::Personal);
+    let s = load(r#"{"strict":true}"#);
+    assert!(s.strict && s.profile == Profile::Personal);
+    assert_eq!(load(r#"{"cards":false}"#).profile, Profile::Developer);
+    let s = load(r#"{"email":false,"identifiers":true}"#);
+    assert_eq!(s.profile_name(), "Custom");
+    assert!(!s.email && s.identifiers && s.custom[0].rules == s.rules());
+    let again = load(&serde_json::to_string(&s).unwrap());
+    assert!(again == s);
+    // A profile that no longer exists must not change what is detected.
+    let s = load(r#"{"paths":false,"profile":{"Custom":4}}"#);
+    assert!(!s.paths && s.profile == Profile::Custom(0));
+    // Detectors that a saved profile does not list stay on.
+    let s = load(r#"{"custom":[{"name":"Old","rules":{"email":false}}]}"#);
+    assert!(!s.custom[0].rules.email && s.custom[0].rules.paths);
+}

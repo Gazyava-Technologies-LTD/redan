@@ -9,7 +9,7 @@ mod sanitize;
 mod snip;
 #[cfg(target_os = "linux")]
 mod wayland_shortcuts;
-use detector::{Detector, Hit, OcrLine, Settings};
+use detector::{Detector, Hit, OcrLine, Profile, Settings};
 use editor::Editor;
 use global_hotkey::hotkey::HotKey as Shortcut;
 use gpui::{prelude::*, *};
@@ -35,7 +35,8 @@ enum Event {
     Capture(&'static str),
     Sanitize,
     Note(String),
-    Configure(Settings),
+    Configure(Box<Settings>),
+    Profile(Profile),
     Grabbed(u64, &'static str, Result<Vec<capture::Display>, String>),
     Cancel,
     Scanned(
@@ -115,10 +116,12 @@ fn main() {
             let cfg = if preview {
                 Settings::default()
             } else {
-                std::fs::read(integration::config_path())
+                let mut cfg: Settings = std::fs::read(integration::config_path())
                     .ok()
                     .and_then(|b| serde_json::from_slice(&b).ok())
-                    .unwrap_or_default()
+                    .unwrap_or_default();
+                cfg.settle();
+                cfg
             };
             let view = cx.new(|cx| Editor::new(tx.clone(), cfg, cx));
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -329,6 +332,7 @@ fn main() {
                             })
                         }),
                         Event::Configure(next) => {
+                            let next = *next;
                             if cx.update(|a| view.read(a).busy) {
                                 continue;
                             }
@@ -343,25 +347,31 @@ fn main() {
                             }
                             cx.update(|a| {
                                 view.update(a, |v, cx| {
-                                    v.cfg = next.clone();
-                                    v.panel.clear();
-                                    v.note = "Settings saved".into();
-                                    if !v.demo
-                                        && (cfg.email != next.email
-                                            || cfg.ipv4 != next.ipv4
-                                            || cfg.ipv6 != next.ipv6
-                                            || cfg.paths != next.paths
-                                            || cfg.cards != next.cards
-                                            || cfg.identifiers != next.identifiers
-                                            || cfg.bleed != next.bleed
-                                            || cfg.literals != next.literals
-                                            || cfg.patterns != next.patterns)
-                                    {
+                                    if v.configure(next.clone(), "Settings saved".into(), cx) {
                                         generation += 1;
-                                        v.busy = true;
                                         scan(tx.clone(), generation, v.image.clone(), true, next)
                                     }
-                                    cx.notify()
+                                })
+                            });
+                        }
+                        // Leaves the shortcuts alone, so a taken one cannot block switching.
+                        Event::Profile(profile) => {
+                            if cx.update(|a| view.read(a).busy) {
+                                continue;
+                            }
+                            let mut next = cfg;
+                            next.choose(profile);
+                            if integration::save(&next).is_err() {
+                                let _ = tx.try_send(Event::Note("Could not save settings".into()));
+                                continue;
+                            }
+                            cx.update(|a| {
+                                view.update(a, |v, cx| {
+                                    let note = format!("{} profile", next.profile_name());
+                                    if v.configure(next.clone(), note, cx) {
+                                        generation += 1;
+                                        scan(tx.clone(), generation, v.image.clone(), true, next)
+                                    }
                                 })
                             });
                         }
