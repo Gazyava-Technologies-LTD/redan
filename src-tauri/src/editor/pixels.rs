@@ -43,6 +43,21 @@ impl Rect {
             (self.bottom().min(r.bottom()) - y).max(0),
         )
     }
+    /// The parts of this rectangle outside `r`, as up to four bands.
+    fn minus(self, r: Self) -> impl Iterator<Item = Self> {
+        let c = r.clip(self);
+        let bands = if c.w == 0 || c.h == 0 {
+            [self, Self::default(), Self::default(), Self::default()]
+        } else {
+            [
+                Self::new(self.x, self.y, self.w, c.y - self.y),
+                Self::new(self.x, c.bottom(), self.w, self.bottom() - c.bottom()),
+                Self::new(self.x, c.y, c.x - self.x, c.h),
+                Self::new(c.right(), c.y, self.right() - c.right(), c.h),
+            ]
+        };
+        bands.into_iter().filter(|b| b.w > 0 && b.h > 0)
+    }
     pub fn moved(self, d: Pt) -> Self {
         Self::new(self.x + d.0, self.y + d.1, self.w, self.h)
     }
@@ -90,14 +105,42 @@ pub struct Edits {
     pub crop: Rect,
     pub masks: Vec<Mask>,
     pub lines: Vec<Stroke>,
+    /// What the last scan masked, before any mask was moved, resized or revealed.
+    pub found: Vec<Mask>,
 }
 impl Edits {
     pub fn new(im: &RgbaImage, hits: Vec<Hit>) -> Self {
+        let found: Vec<_> = hits.into_iter().map(Mask::from).collect();
         Self {
             crop: Rect::full(im),
-            masks: hits.into_iter().map(Mask::from).collect(),
+            masks: found.clone(),
             lines: vec![],
+            found,
         }
+    }
+    /// Replaces the automatic masks with new scan results.
+    pub fn redetect(&mut self, hits: Vec<Hit>) {
+        self.found = hits.into_iter().map(Mask::from).collect();
+        self.masks.retain(|m| m.kind == "MANUAL");
+        self.masks.extend(self.found.iter().cloned());
+    }
+    /// Kinds of the detected secrets that the export would show, in whole or in part.
+    pub fn uncovered(&self, s: &Settings) -> Vec<&'static str> {
+        let applies = |m: &&Mask| !m.strict || s.strict;
+        self.found
+            .iter()
+            .filter(applies)
+            .filter(|hit| {
+                let mut bare = vec![hit.r.clip(self.crop)];
+                bare.retain(|r| r.w > 0 && r.h > 0);
+                // Any mask counts as cover, so a manual one can stand in for the original.
+                for m in self.masks.iter().filter(applies).filter(|m| m.enabled) {
+                    bare = bare.into_iter().flat_map(|b| b.minus(m.r)).collect();
+                }
+                !bare.is_empty()
+            })
+            .map(|hit| hit.kind)
+            .collect()
     }
     pub fn visible(&self, i: usize, s: &Settings) -> bool {
         let m = &self.masks[i];

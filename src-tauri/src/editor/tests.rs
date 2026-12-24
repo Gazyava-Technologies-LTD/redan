@@ -63,3 +63,77 @@ fn successful_rescan_replaces_automatic_masks(cx: &mut TestAppContext) {
         assert!(!v.error && !v.busy);
     });
 }
+
+/// The export warning after changing the masks of `edited`, whose hit is at (10, 10, 20, 10).
+fn warning(
+    cx: &mut TestAppContext,
+    change: impl FnOnce(&mut Editor, &mut Edits),
+) -> Option<String> {
+    edited(cx).update(cx, |v, cx| {
+        let mut e = v.edits().clone();
+        change(v, &mut e);
+        v.commit(e, cx);
+        v.export_warning()
+    })
+}
+
+#[gpui::test]
+fn export_warns_about_revealed_or_moved_masks(cx: &mut TestAppContext) {
+    let revealed = warning(cx, |_, e| e.masks[0].enabled = false).unwrap();
+    assert!(revealed.contains("1 detected item is not fully covered: EMAIL."));
+    assert!(warning(cx, |_, e| e.masks[0].r.x += 5).is_some());
+    assert!(warning(cx, |_, e| e.masks[0].r.w -= 5).is_some());
+    let both = warning(cx, |v, e| {
+        v.error = true;
+        e.masks[0].enabled = false
+    })
+    .unwrap();
+    assert!(both.contains("EMAIL") && both.contains("Detection failed"));
+}
+
+#[gpui::test]
+fn export_does_not_warn_about_covered_secrets(cx: &mut TestAppContext) {
+    assert_eq!(warning(cx, |_, _| {}), None);
+    // Growing the mask, cropping the secret away and hiding a manual mask expose nothing found.
+    assert_eq!(
+        warning(cx, |_, e| e.masks[0].r = Rect::new(5, 5, 40, 20)),
+        None
+    );
+    let crop = |_: &mut Editor, e: &mut Edits| {
+        e.masks[0].enabled = false;
+        e.crop = Rect::new(40, 0, 60, 60)
+    };
+    assert_eq!(warning(cx, crop), None);
+    assert_eq!(warning(cx, |_, e| e.masks[1].enabled = false), None);
+    // Two masks that only cover the secret together.
+    let split = |_: &mut Editor, e: &mut Edits| {
+        e.masks[0].r = Rect::new(10, 10, 12, 10);
+        e.masks[1].r = Rect::new(20, 8, 12, 14)
+    };
+    assert_eq!(warning(cx, split), None);
+}
+
+#[gpui::test]
+fn export_check_follows_strict_mode_undo_and_rescans(cx: &mut TestAppContext) {
+    let strict = |on| {
+        move |v: &mut Editor, e: &mut Edits| {
+            v.cfg.strict = on;
+            e.found[0].strict = true;
+            e.masks[0].strict = true;
+            e.masks[0].enabled = false
+        }
+    };
+    assert_eq!(warning(cx, strict(false)), None);
+    assert!(warning(cx, strict(true)).is_some());
+    edited(cx).update(cx, |v, cx| {
+        v.toggle(0, cx);
+        assert!(v.export_warning().is_some());
+        v.index -= 1;
+        assert_eq!(v.export_warning(), None);
+        v.index += 1;
+        v.rescan(vec![hit(30)], None, cx);
+        assert_eq!(v.export_warning(), None);
+        v.toggle(1, cx);
+        assert!(v.export_warning().is_some());
+    });
+}

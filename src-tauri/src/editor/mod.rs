@@ -236,8 +236,7 @@ impl Editor {
             return;
         }
         let mut e = self.edits().clone();
-        e.masks.retain(|m| m.kind == "MANUAL");
-        e.masks.extend(hits.into_iter().map(Mask::from));
+        e.redetect(hits);
         self.history = vec![e];
         self.index = 0;
         self.note = "Local OCR".into();
@@ -276,6 +275,29 @@ impl Editor {
     fn save_pref(&mut self) {
         if let Err(e) = crate::integration::save(&self.cfg) {
             self.note = e.to_string();
+        }
+    }
+    /// What to confirm before the image leaves the editor, if anything.
+    fn export_warning(&self) -> Option<String> {
+        let kinds = self.edits().uncovered(&self.cfg);
+        let mut names = kinds.clone();
+        names.sort_unstable();
+        names.dedup();
+        let names = names.join(", ");
+        let bare = match kinds.len() {
+            0 => None,
+            1 => Some(format!("1 detected item is not fully covered: {names}.")),
+            n => Some(format!(
+                "{n} detected items are not fully covered: {names}."
+            )),
+        };
+        match (self.error, bare) {
+            (false, None) => None,
+            (false, Some(bare)) => Some(format!("{bare}\n\nExport anyway?")),
+            (true, bare) => Some(format!(
+                "{}Detection failed. Have you checked and masked this image manually?",
+                bare.map_or(String::new(), |b| b + "\n\n")
+            )),
         }
     }
     fn toggle(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -473,17 +495,16 @@ impl Editor {
                     cx.notify();
                     return;
                 }
-                if self.error
-                    && rfd::MessageDialog::new()
+                if let Some(question) = self.export_warning() {
+                    let answer = rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
                         .set_title("Check redactions")
-                        .set_description(
-                            "Detection failed. Have you checked and masked this image manually?",
-                        )
+                        .set_description(question)
                         .set_buttons(rfd::MessageButtons::YesNo)
-                        .show()
-                        != rfd::MessageDialogResult::Yes
-                {
-                    return;
+                        .show();
+                    if answer != rfd::MessageDialogResult::Yes {
+                        return;
+                    }
                 }
                 let out = pixels::render(&self.image, &e, &self.cfg);
                 if cmd == "Copy" {
