@@ -23,11 +23,25 @@
   <img src="docs/images/editor-light.png" width="100%" alt="Redan showing a sample TypeScript file with masks covering an API key, an IP address, and an email address.">
 </picture>
 
-## New in 0.4
+## New in 0.5
 
-The editor and capture toolbar now run in **Rust and GPUI**. The layout takes inspiration from [GazChess](https://github.com/Gazyava-Technologies-LTD/gazchess). Tools sit above the image, detected areas appear on the right, and the status bar shows the exact export size.
+**Share a screenshot that still reads naturally.** The new **Replace** style swaps each detected value for a fictional one, and repeats the same stand-in wherever the value appears again.
 
-Use the panel icon to hide the inspector or the sun and moon icon to cycle through **Carbon**, **Graphite**, **Gruvbox**, **Catppuccin**, **Nord**, and **Light**. Linux users can capture, edit, and copy on [native Wayland](#wayland).
+| Before | After |
+| :--- | :--- |
+| [![A terminal with a GitHub token, email addresses, and IP addresses, all made up for this example.](docs/images/replace-before.png)](docs/images/replace-before.png) | [![The same terminal exported from Redan. The token, addresses, and IPs are now placeholders such as user@example.com and 192.0.2.1.](docs/images/replace-after.png)](docs/images/replace-after.png) |
+
+This release also adds four other ways to catch what you meant to hide.
+
+| QR codes | Find and redact |
+| :--- | :--- |
+| [![A guest Wi-Fi card in Redan with black masks over its QR code and an email address.](docs/images/qr-code.png)](docs/images/qr-code.png) | [![The find bar searching for the word orbit, with the unmasked match outlined in the image and a Mask all button.](docs/images/find.png)](docs/images/find.png) |
+| Wi-Fi, login, and payment codes are masked automatically, like any other match. | Press **Ctrl+F**, type a word, and press **Enter** to mask every occurrence. |
+
+| Redaction profiles | Export safety check |
+| :--- | :--- |
+| [![The profile menu open above the Personal button, listing Developer, Personal, Streaming, and a custom Support tickets profile.](docs/images/profiles.png)](docs/images/profiles.png) | [![A dialog titled Check redactions says that 1 detected item is not fully covered, EMAIL, and asks whether to export anyway.](docs/images/export-check.png)](docs/images/export-check.png) |
+| Switch between **Developer**, **Personal**, **Streaming**, and [your own profiles](#redaction-profiles). | Redan asks before you copy or save if a detected item is revealed or its mask no longer covers it. |
 
 ## Your first screenshot
 
@@ -37,7 +51,7 @@ Use the panel icon to hide the inspector or the sun and moon icon to cycle throu
 
 | Review detected text | Crop before sharing |
 | :--- | :--- |
-| [![The Redactions panel lists three matches and offers Blackout, Pill, and Mosaic styles.](docs/images/redactions.png)](docs/images/redactions.png) | [![The Gruvbox editor with a crop selection around the database settings.](docs/images/crop.png)](docs/images/crop.png) |
+| [![The Redactions panel lists three matches and offers Blackout, Pill, Mosaic, and Replace styles.](docs/images/redactions.png)](docs/images/redactions.png) | [![The Gruvbox editor with a crop selection around the database settings.](docs/images/crop.png)](docs/images/crop.png) |
 | Choose **Blackout**, **Pill**, **Mosaic**, or **Replace**. Pill labels can show what kind of value was hidden. Replace writes a [placeholder](#placeholders) instead. | Drag over the area to keep. Press **Enter** to apply or **Esc** to cancel. |
 
 > [!IMPORTANT]
@@ -86,6 +100,7 @@ On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or d
 - **Select** an automatic mask to reveal or restore it. A red outline marks a revealed match. Select a manual mask and press Delete to remove it. Moving or shrinking a mask can expose text, so Redan checks that every detected area is still covered before you copy or save.
 - **Find** outlines matches in the recognized text as you type, ignoring case and including parts of longer words. Press Enter or **Mask all** to cover them in one undo step. It can only find text that OCR read correctly, and a phrase that wraps onto a second line is not matched.
 - **Zoom** with the scroll wheel and pan with the hand tool or middle mouse button. The preview scale has no effect on export resolution.
+- **Theme** cycles through **Carbon**, **Graphite**, **Gruvbox**, **Catppuccin**, **Nord**, and **Light** with the sun and moon icon. The panel icon next to it hides the inspector.
 - **Frame** adds an optional backdrop, padding, rounded corners, and shadow. Redan remembers these settings separately from the interface theme.
 - **Close** discards the current image and leaves Redan in the tray. A new capture replaces the current session. Use **Quit** in the tray menu to exit.
 
@@ -199,7 +214,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml real_ocr_in_memory -- -
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-The two OCR checks need a local OCR provider and English language support. The Wayland integration tests use a private headless compositor in CI. To render these README examples on Windows, run the following in an empty output directory, adjusting the path to the manifest.
+The two OCR checks need a local OCR provider and English language support. The Wayland integration tests use a private headless compositor in CI. To render sample editor views as PNGs on Windows, run the following in an empty output directory, adjusting the path to the manifest.
 
 ```sh
 cargo run --manifest-path ../src-tauri/Cargo.toml --features preview -- --preview
@@ -219,6 +234,6 @@ Find installers under `src-tauri/target/release/bundle`. The portable Windows ex
 
 ## License and credits
 
-Icons are from [Lucide](https://lucide.dev/) under the [Lucide license](src-tauri/src/editor/LUCIDE-LICENSE). Placeholders use [JetBrains Mono](https://www.jetbrains.com/lp/mono/) under the [SIL Open Font License](src-tauri/src/editor/fonts/OFL.txt). The compact editor layout draws on the design guidance in [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+Icons are from [Lucide](https://lucide.dev/) under the [Lucide license](src-tauri/src/editor/LUCIDE-LICENSE). Placeholders use [JetBrains Mono](https://www.jetbrains.com/lp/mono/) under the [SIL Open Font License](src-tauri/src/editor/fonts/OFL.txt). The editor is built with Rust and GPUI. Its layout takes inspiration from [GazChess](https://github.com/Gazyava-Technologies-LTD/gazchess) and draws on the design guidance in [Unslop by Damir Sokolovsky](https://github.com/heydamir/unslop) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 Redan is released under the [GNU AGPL-3.0 license](LICENSE).
