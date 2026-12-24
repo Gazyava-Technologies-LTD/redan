@@ -43,6 +43,8 @@ enum Event {
         u64,
         Arc<RgbaImage>,
         bool,
+        /// QR codes, which are masked even if text recognition fails.
+        Vec<Hit>,
         Result<(Vec<OcrLine>, Vec<Hit>), String>,
     ),
     Sanitized(String),
@@ -66,14 +68,17 @@ fn clipboard_message(why: &str) -> &'static str {
 }
 fn scan(tx: Bus, id: u64, image: Arc<RgbaImage>, rescan: bool, cfg: Settings) {
     thread::spawn(move || {
+        let detector = Detector::new(&cfg);
+        let codes = detector.as_ref().map_or(vec![], |d| d.codes(&image));
         let result = ocr::Local.recognize(&image).and_then(|lines| {
-            if lines.iter().flatten().all(|w| w.text.trim().is_empty()) {
+            let blank = lines.iter().flatten().all(|w| w.text.trim().is_empty());
+            if blank && codes.is_empty() {
                 return Err("No readable text · Review manually".into());
             }
-            let hits = Detector::new(&cfg)?.scan(&lines);
+            let hits = detector?.scan(&lines);
             Ok((lines, hits))
         });
-        let _ = tx.try_send(Event::Scanned(id, image, rescan, result));
+        let _ = tx.try_send(Event::Scanned(id, image, rescan, codes, result));
     });
 }
 async fn show(
@@ -286,13 +291,14 @@ fn main() {
                             scan(tx.clone(), generation, Arc::new(image), false, cfg);
                             let _ = tx.try_send(Event::Open);
                         }
-                        Event::Scanned(id, image, rescan, result) if id == generation => {
+                        Event::Scanned(id, image, rescan, codes, result) if id == generation => {
                             let (found, err) = match result {
                                 Ok(found) => (Some(found), None),
                                 Err(e) => (None, Some(e)),
                             };
-                            let (lines, hits) = found.unzip();
-                            let hits = hits.unwrap_or_default();
+                            let (lines, text) = found.unzip();
+                            let mut hits = codes;
+                            hits.extend(text.unwrap_or_default());
                             cx.update(|a| {
                                 view.update(a, |v, cx| {
                                     if rescan {

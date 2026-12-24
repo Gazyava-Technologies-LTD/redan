@@ -2,9 +2,11 @@
 //! never the matched text.
 mod placeholder;
 mod profiles;
+mod qr;
 mod rules;
 #[cfg(test)]
 mod tests;
+use image::RgbaImage;
 pub use placeholder::Fill;
 pub use profiles::{Custom, Profile, Rules};
 use regex::{Regex, RegexBuilder};
@@ -31,6 +33,7 @@ pub struct Settings {
     pub ipv4: bool,
     pub ipv6: bool,
     pub cards: bool,
+    pub qr: bool,
     pub paths: bool,
     pub identifiers: bool,
     pub literals: String,
@@ -62,6 +65,7 @@ impl Default for Settings {
             ipv4: true,
             ipv6: true,
             cards: true,
+            qr: true,
             paths: true,
             identifiers: false,
             literals: String::new(),
@@ -215,6 +219,14 @@ impl<'a> Detector<'a> {
             }
         }
         Ok(Self { settings, custom })
+    }
+    /// QR codes, which OCR cannot report.
+    pub fn codes(&self, image: &RgbaImage) -> Vec<Hit> {
+        if self.settings.qr {
+            qr::find(image, self.settings.bleed)
+        } else {
+            vec![]
+        }
     }
     pub fn scan(&self, lines: &[OcrLine]) -> Vec<Hit> {
         let mut out: Vec<Hit> = vec![];

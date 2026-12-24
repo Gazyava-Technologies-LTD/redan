@@ -56,13 +56,13 @@ The **Replace** mask style swaps each detected value for a fictional one, so a t
 | Card number | Published test numbers, such as `4242 4242 4242 4242` |
 | Username in a path | `user` |
 
-Masks you draw yourself or add with **Find** stay black in this style. Placeholder text shrinks when the original value was shorter.
+Masks you draw yourself or add with **Find** stay black in this style, and so do QR codes. Placeholder text shrinks when the original value was shorter.
 
 ## Paste-to-sanitize
 
-Copy an image anywhere, then press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> while Redan is running. Wait until Redan reports the number of masked areas before pasting. Redan replaces the clipboard image with a copy at its original resolution, with opaque black rectangles over detected text.
+Copy an image anywhere, then press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>V</kbd> while Redan is running. Wait until Redan reports the number of masked areas before pasting. Redan replaces the clipboard image with a copy at its original resolution, with opaque black rectangles over detected text and QR codes.
 
-This shortcut uses your detection rules and strict mode. It skips the editor and frame settings. If OCR fails or finds no matches, **the original stays on the clipboard**. To review the masks first, use **Ctrl+V** inside Redan.
+This shortcut uses your detection rules and strict mode. It skips the editor and frame settings. If OCR fails or nothing is found, **the original stays on the clipboard**. To review the masks first, use **Ctrl+V** inside Redan.
 
 <details>
 <summary><strong>Keyboard shortcuts and capture controls</strong></summary>
@@ -95,7 +95,7 @@ On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or d
 
 Redan runs OCR locally and keeps the original image in memory for undo. It has no upload service, analytics, or screenshot history. The clipboard shortcut runs only when you invoke it. Earlier copies can remain in your operating system’s clipboard history or sync services.
 
-**What gets detected?** Provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Regex patterns**.
+**What gets detected?** QR codes, provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Regex patterns**.
 
 ### Redaction profiles
 
@@ -103,7 +103,7 @@ Switch profiles from the shield button next to **Capture**. The clipboard shortc
 
 | Profile | Also masks |
 | --- | --- |
-| **Developer** | Email addresses, IP addresses, and usernames in paths. Skips card numbers, because long IDs in logs can look like them. |
+| **Developer** | QR codes, email addresses, IP addresses, and usernames in paths. Skips card numbers, because long IDs in logs can look like them. |
 | **Personal** (default) | Everything in Developer, plus payment card numbers. |
 | **Streaming** | Everything in Personal, plus strict mode, UUIDs, and 40-character hex IDs. |
 
@@ -115,6 +115,7 @@ To make your own, open **Settings** and choose **New**, or change a detector on 
 - **Export.** Redan overwrites enabled mask rectangles before compositing the frame. Pill uses an opaque base. Mosaic generates blocks independently of the covered pixels. Replace fills the mask with the color around it before writing the placeholder, and never reads the covered pixels. Arrows, outlines, and disabled masks provide no protection. Saving re-encodes the flattened pixels as a PNG.
 - **Recognition.** The OCR provider and Rust detector keep recognized text local. The editor receives categories, pixel rectangles, placeholders, and the recognized text of the current image, which it keeps in memory for **Find** and discards with the image. Placeholders carry over only a value’s length, separators, and public prefix. Character positions within a word are estimates. Increase redaction bleed if proportional fonts leave edges exposed.
 - **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules or switching to a profile with different rules rescans the capture and resets automatic mask positions and visibility. Manual edits, masks added with **Find**, and crops stay in place. If the rescan fails, existing masks and undo history are kept.
+- **QR codes.** Redan looks for the three corner squares and masks the whole code, including Wi-Fi, login, and payment codes. It does not read the contents, so codes that are damaged or have a logo in the middle are covered too. Very small or faint codes can be missed. Other barcodes are not detected. Turn this off with **Settings → QR codes**.
 - **Strict mode.** Candidates need at least 20 characters and 3.5 bits of Shannon entropy per character. UUIDs and 40-character hex IDs are exempt by default. Card numbers must pass a Luhn check.
 - **Storage.** Preferences, including blocklist entries and the destination folder, are stored in plaintext in `preferences.json` under the `app.redan.desktop` configuration directory. Avoid storing actual credentials there. Redan writes no temporary screenshots. OS swap, crash dumps, and third-party clipboard managers are outside its control.
 

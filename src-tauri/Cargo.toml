@@ -41,6 +41,7 @@ windows = { version = "0.62", features = ["Media_Ocr", "Graphics_Imaging", "Stor
 [dev-dependencies]
 gpui = { version = "0.3.0", features = ["test-support"] }
 gpui_platform = { version = "0.3.0", features = ["test-support"] }
+qrcode = { version = "0.15", default-features = false }
 
 [profile.dev]
 debug = 0

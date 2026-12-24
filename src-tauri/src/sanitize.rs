@@ -40,10 +40,12 @@ fn apply(
 ) -> Result<usize, &'static str> {
     let original = clipboard.read()?;
     let lines = ocr.recognize(&original).map_err(|_| "ocr")?;
-    if lines.iter().flatten().all(|w| w.text.trim().is_empty()) {
+    let detector = Detector::new(settings).map_err(|_| "rules")?;
+    let mut hits = detector.codes(&original);
+    if hits.is_empty() && lines.iter().flatten().all(|w| w.text.trim().is_empty()) {
         return Err("unreadable");
     }
-    let hits = Detector::new(settings).map_err(|_| "rules")?.scan(&lines);
+    hits.extend(detector.scan(&lines));
     let mut count = 0;
     let mut output = original.clone();
     for hit in hits.into_iter().filter(|h| !h.strict || settings.strict) {
@@ -208,6 +210,28 @@ mod tests {
             if t.starts_with("sk-") {
                 assert_eq!(result, Err("changed"))
             }
+        }
+    }
+    #[test]
+    fn qr_code_without_text() {
+        let code = qrcode::QrCode::new("WIFI:T:WPA;S:Home;P:hunter2;;").unwrap();
+        let (n, cells) = (code.width() as u32, code.to_colors());
+        let image = RgbaImage::from_fn((n + 8) * 4, (n + 8) * 4, |x, y| {
+            let (i, j) = ((x / 4).wrapping_sub(4), (y / 4).wrapping_sub(4));
+            let dark = i < n && j < n && cells[(j * n + i) as usize] == qrcode::Color::Dark;
+            Rgba(if dark { [0, 0, 0, 255] } else { [255; 4] })
+        });
+        let mut c = sample();
+        c.image = image;
+        let off = Settings {
+            qr: false,
+            ..Settings::default()
+        };
+        assert_eq!(apply(&mut c, &Text(""), &off), Err("unreadable"));
+        assert_eq!(c.writes, 0);
+        assert_eq!(apply(&mut c, &Text(""), &Settings::default()), Ok(1));
+        for (x, y) in (16..16 + n * 4).flat_map(|x| (16..16 + n * 4).map(move |y| (x, y))) {
+            assert_eq!(c.image.get_pixel(x, y).0, [0, 0, 0, 255]);
         }
     }
     #[test]

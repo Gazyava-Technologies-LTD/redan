@@ -14,6 +14,7 @@ pub struct Rules {
     pub ipv4: bool,
     pub ipv6: bool,
     pub cards: bool,
+    pub qr: bool,
     pub paths: bool,
     pub identifiers: bool,
     pub strict: bool,
@@ -42,6 +43,7 @@ impl Profile {
             ipv4: true,
             ipv6: true,
             cards: true,
+            qr: true,
             paths: true,
             identifiers: false,
             strict: false,
@@ -76,6 +78,7 @@ impl Settings {
             ipv4: self.ipv4,
             ipv6: self.ipv6,
             cards: self.cards,
+            qr: self.qr,
             paths: self.paths,
             identifiers: self.identifiers,
             strict: self.strict,
@@ -86,6 +89,7 @@ impl Settings {
         self.ipv4 = r.ipv4;
         self.ipv6 = r.ipv6;
         self.cards = r.cards;
+        self.qr = r.qr;
         self.paths = r.paths;
         self.identifiers = r.identifiers;
         self.strict = r.strict;

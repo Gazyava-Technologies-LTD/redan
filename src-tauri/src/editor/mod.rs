@@ -700,6 +700,7 @@ impl Editor {
             "IPv4" => self.edit_draft(|r| r.ipv4 ^= true),
             "IPv6" => self.edit_draft(|r| r.ipv6 ^= true),
             "Cards" => self.edit_draft(|r| r.cards ^= true),
+            "QR codes" => self.edit_draft(|r| r.qr ^= true),
             "Paths" => self.edit_draft(|r| r.paths ^= true),
             "IDs" => self.edit_draft(|r| r.identifiers ^= true),
             "New profile" => self.edit_draft_profiles(Settings::add_custom),

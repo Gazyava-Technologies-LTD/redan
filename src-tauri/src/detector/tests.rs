@@ -346,6 +346,7 @@ fn every_profile_masks_credentials_and_private_terms() {
             ipv4: false,
             ipv6: false,
             cards: false,
+            qr: false,
             paths: false,
             identifiers: false,
             strict: false,
@@ -425,4 +426,122 @@ fn preferences_without_profiles_keep_their_detectors() {
     // Detectors that a saved profile does not list stay on.
     let s = load(r#"{"custom":[{"name":"Old","rules":{"email":false}}]}"#);
     assert!(!s.custom[0].rules.email && s.custom[0].rules.paths);
+}
+
+/// Draws a code with its quiet zone, `unit` pixels per module, in the given shades.
+fn draw_code(im: &mut RgbaImage, at: (u32, u32), unit: u32, ink: [u8; 3], paper: [u8; 3]) -> u32 {
+    let code = qrcode::QrCode::new("WIFI:T:WPA;S:Home;P:hunter2-hunter2;;").unwrap();
+    let (n, cells) = (code.width() as u32, code.to_colors());
+    for y in 0..(n + 8) * unit {
+        for x in 0..(n + 8) * unit {
+            let (i, j) = ((x / unit).wrapping_sub(4), (y / unit).wrapping_sub(4));
+            let dark = i < n && j < n && cells[(j * n + i) as usize] == qrcode::Color::Dark;
+            let [r, g, b] = if dark { ink } else { paper };
+            im.put_pixel(at.0 + x, at.1 + y, image::Rgba([r, g, b, 255]));
+        }
+    }
+    n * unit
+}
+fn codes(im: &RgbaImage) -> Vec<Hit> {
+    let mut found = Detector::new(&Settings::default()).unwrap().codes(im);
+    found.sort_by_key(|h| (h.y, h.x));
+    found
+}
+fn page() -> RgbaImage {
+    RgbaImage::from_pixel(420, 420, image::Rgba([90, 90, 90, 255]))
+}
+/// Covers the code, and nothing past its quiet zone.
+fn frames(hit: &Hit, at: (u32, u32), unit: u32, size: u32) -> bool {
+    let quiet = 4 * unit as i32;
+    let inside = |start: i32, len: i32, at: u32| {
+        let first = at as i32 + quiet;
+        let last = first + size as i32;
+        (first - quiet..=first).contains(&start) && (last..=last + quiet).contains(&(start + len))
+    };
+    hit.kind == "QR CODE" && inside(hit.x, hit.width, at.0) && inside(hit.y, hit.height, at.1)
+}
+#[test]
+fn qr_codes_in_any_shade() {
+    for (ink, paper) in [
+        ([0; 3], [255; 3]),
+        ([235; 3], [20; 3]),
+        ([88, 101, 242], [255; 3]),
+        ([150; 3], [235; 3]),
+        ([60; 3], [18; 3]),
+    ] {
+        for unit in [2, 3, 8] {
+            let mut im = page();
+            let size = draw_code(&mut im, (31, 47), unit, ink, paper);
+            let found = codes(&im);
+            assert_eq!(found.len(), 1, "{ink:?} on {paper:?} at {unit}: {found:?}");
+            assert!(frames(&found[0], (31, 47), unit, size), "{found:?}");
+        }
+    }
+}
+#[test]
+fn qr_code_that_cannot_be_read() {
+    let mut im = page();
+    let size = draw_code(&mut im, (10, 10), 6, [0; 3], [255; 3]);
+    let middle = 10 + 4 * 6 + size / 2;
+    for y in middle - 30..middle + 30 {
+        for x in middle - 30..middle + 30 {
+            im.put_pixel(x, y, image::Rgba([255, 0, 0, 255]));
+        }
+    }
+    let found = codes(&im);
+    assert!(
+        found.len() == 1 && frames(&found[0], (10, 10), 6, size),
+        "{found:?}"
+    );
+}
+#[test]
+fn neighboring_qr_codes_are_separate() {
+    let mut im = page();
+    let mut spots = vec![];
+    for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let step = (qrcode::QrCode::new("WIFI:T:WPA;S:Home;P:hunter2-hunter2;;")
+            .unwrap()
+            .width()
+            + 8) as u32
+            * 4;
+        let at = (20 + i * step, 20 + j * step);
+        spots.push((at, draw_code(&mut im, at, 4, [0; 3], [255; 3])));
+    }
+    let found = codes(&im);
+    assert_eq!(found.len(), 4, "{found:?}");
+    for (hit, (at, size)) in found.iter().zip(spots) {
+        assert!(frames(hit, at, 4, size), "{found:?}");
+    }
+}
+#[test]
+fn shapes_like_qr_corners_are_ignored() {
+    // Selected checkboxes, evenly spaced, have the same outline as corner squares.
+    let mut im = RgbaImage::from_pixel(400, 400, image::Rgba([255; 4]));
+    for (row, col) in (0..5).flat_map(|r| (0..5).map(move |c| (r, c))) {
+        for (y, x) in (0..21u32).flat_map(|y| (0..21u32).map(move |x| (y, x))) {
+            let ring = y.abs_diff(10).max(x.abs_diff(10));
+            if !(5..=7).contains(&ring) {
+                im.put_pixel(
+                    20 + col * 80 + x,
+                    20 + row * 80 + y,
+                    image::Rgba([0, 0, 0, 255]),
+                );
+            }
+        }
+    }
+    assert!(codes(&im).is_empty());
+    assert!(codes(&RgbaImage::new(1, 1)).is_empty());
+    assert!(codes(&RgbaImage::new(0, 0)).is_empty());
+}
+#[test]
+fn qr_codes_can_be_turned_off() {
+    let mut im = page();
+    draw_code(&mut im, (0, 0), 4, [0; 3], [255; 3]);
+    let off = Settings {
+        qr: false,
+        ..Settings::default()
+    };
+    assert!(Detector::new(&off).unwrap().codes(&im).is_empty());
+    // Preferences saved before this setting existed leave it on.
+    assert!(serde_json::from_str::<Settings>("{}").unwrap().qr);
 }

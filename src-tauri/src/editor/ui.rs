@@ -521,6 +521,7 @@ impl Editor {
                     ("IPv4", s.ipv4),
                     ("IPv6", s.ipv6),
                     ("Cards", s.cards),
+                    ("QR codes", s.qr),
                     ("Paths", s.paths),
                     ("IDs", s.identifiers),
                 ]
