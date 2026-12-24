@@ -67,6 +67,7 @@ The **Replace** mask style swaps each detected value for a fictional one, so a t
 | IP address | `192.0.2.1`, `2001:db8::1` |
 | API key | Same prefix and length, such as `ghp_…EXAMPLE` |
 | Database URL | `postgres://user:password@db.example.com/app` |
+| Login such as `email\|password` | `user@example.com\|password` |
 | Card number | Published test numbers, such as `4242 4242 4242 4242` |
 | Username in a path | `user` |
 
@@ -110,7 +111,7 @@ On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or d
 
 Redan runs OCR locally and keeps the original image in memory for undo. It has no upload service, analytics, or screenshot history. The clipboard shortcut runs only when you invoke it. Earlier copies can remain in your operating system’s clipboard history or sync services.
 
-**What gets detected?** QR codes, provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Regex patterns**.
+**What gets detected?** QR codes, provider keys, JWTs, authorization headers, database URLs, private keys, configuration values, logins such as `email|password|2FA key`, 2FA keys, email addresses, IP addresses, payment card numbers, and usernames in paths. Enable **Strict mode** to flag long, unpredictable strings. Add your own patterns in **Settings → Regex patterns**.
 
 ### Redaction profiles
 

@@ -1,5 +1,7 @@
 use crate::detector::OcrLine;
 use image::RgbaImage;
+#[cfg(any(target_os = "windows", test))]
+mod gaps;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -51,4 +53,45 @@ fn native_ocr_split_values() {
             "row {row}: {hits:?} {lines:?}"
         );
     }
+}
+/// Logins in the form email|password|key, in rows that Windows OCR leaves out at first.
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "requires a local OCR engine and English language support"]
+fn native_ocr_logins() {
+    let frame = image::load_from_memory(include_bytes!("../../../tests/logins.png"))
+        .unwrap()
+        .into_rgba8();
+    let lines = Local.recognize(&frame).unwrap();
+    let hits = crate::detector::Detector::new(&Default::default())
+        .unwrap()
+        .scan(&lines);
+    let gray = image::imageops::grayscale(&frame);
+    let mut missed = vec![];
+    for login in 0..6 {
+        for (x, y) in [
+            (40, 60 + login * 118),
+            (40, 85 + login * 118),
+            (542, 45 + login * 128),
+            (542, 67 + login * 128),
+        ] {
+            // The text ends where the background does, before the copy icon.
+            let ink = |x: i32| (y - 5..y + 5).any(|y| gray.get_pixel(x as u32, y as u32)[0] < 130);
+            let mut end = x;
+            while (end..end + 9).any(ink) {
+                end += 1;
+            }
+            let hits = hits
+                .iter()
+                .filter(|h| !h.strict && (h.y..h.y + h.height).contains(&y));
+            let hits: Vec<_> = hits.collect();
+            let open = (x + 2..end - 2)
+                .filter(|x| !hits.iter().any(|h| (h.x..h.x + h.width).contains(x)))
+                .count();
+            if open > 0 {
+                missed.push((x, y, end, open));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?} {hits:?} {lines:?}");
 }

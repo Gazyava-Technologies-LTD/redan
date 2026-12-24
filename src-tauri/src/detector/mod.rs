@@ -1,5 +1,6 @@
 //! Offset-based matching. Hits carry only geometry, category names and fictional placeholders,
 //! never the matched text.
+mod login;
 mod placeholder;
 mod profiles;
 mod qr;
@@ -7,6 +8,7 @@ mod rules;
 #[cfg(test)]
 mod tests;
 use image::RgbaImage;
+pub use login::UNREAD;
 pub use placeholder::Fill;
 pub use profiles::{Custom, Profile, Rules};
 use regex::{Regex, RegexBuilder};
@@ -163,12 +165,20 @@ fn mend(text: &str, offsets: &Offsets, pitch: f32) -> Option<(String, Vec<usize>
     let mut previous: Option<&Word> = None;
     for (range, w) in offsets {
         // The password in a URL can hold any character, so join letters there too.
-        let url = out.rsplit(' ').next().is_some_and(|t| t.contains("://"));
+        let token = out.rsplit(' ').next().unwrap_or_default();
+        let url = token.contains("://");
+        // The same goes for the start of a host name.
+        let host = token
+            .split_once('@')
+            .is_some_and(|(user, host)| !user.is_empty() && !host.contains('.'));
         let split = previous.is_some_and(|p| {
             let gap = w.x - p.x - p.width;
             gap >= -pitch
                 && gap < pitch * SPACE
-                && (url || p.text.ends_with(joint) || w.text.starts_with(joint))
+                && (url
+                    || host && gap < pitch * 0.55
+                    || p.text.ends_with(joint)
+                    || w.text.starts_with(joint))
         });
         let start = match origin.last() {
             Some(last) if !split => last + 1,
@@ -327,12 +337,13 @@ impl<'a> Detector<'a> {
         let mut values = vec![];
         let mut pem = false;
         let mut wrap: Option<(&Word, &str, bool)> = None;
+        let unread = |line: &OcrLine| line.iter().all(|w| w.text.starts_with(UNREAD));
         let lines: Vec<_> = lines.iter().map(tidy).collect();
         for words in &lines {
-            let (text, offsets) = join(words);
-            if text.is_empty() {
+            if unread(words) {
                 continue;
             }
+            let (text, offsets) = join(words);
             let pitch = pitch(words);
             let mended = mend(&text, &offsets, pitch);
             let was_pem = pem;
@@ -403,6 +414,11 @@ impl<'a> Detector<'a> {
                     }
                 }
             }
+            let addresses = rules::addresses(&text, mended.as_ref());
+            let logins = login::find(&text, &offsets, pitch, &addresses, self.settings.email);
+            let mut cut = login::cut(&text, &addresses);
+            let mut row = !logins.is_empty();
+            spans.extend(logins.into_iter().map(|r| (r, "LOGIN")));
             // Geometrically adjacent wrapped rows get independent boxes.
             // A terminating quote, unrelated paragraph or new assignment stops the run.
             let first = offsets[0].1;
@@ -415,13 +431,47 @@ impl<'a> Detector<'a> {
                     && first.x <= prev.x + prev.width + line_height
                     && (first.height - prev.height).abs() <= 0.5 * line_height
                 {
-                    if let Some(range) = rules::continuation(&text, explicit) {
+                    let range = if kind == "LOGIN" {
+                        login::continuation(&offsets, pitch, explicit)
+                    } else {
+                        rules::continuation(&text, explicit)
+                    };
+                    if let Some(range) = range {
+                        row |= kind == "LOGIN";
                         spans.push((range, kind))
                     }
                 }
             }
+            let keys = login::keys(&offsets, pitch, 20);
+            // The row above a key can be the login it belongs to, too garbled to read.
+            if keys.first().is_some_and(|k| k.start == 0) {
+                let above = lines.iter().filter(|l| !l.is_empty() && unread(l));
+                for w in above.map(|l| &l[0]) {
+                    let dy = first.y + first.height / 2. - w.y - w.height / 2.;
+                    if dy > 0.
+                        && dy <= 2.6 * first.height.max(w.height)
+                        && (first.x - w.x).abs() <= first.height
+                    {
+                        let line = vec![w.clone()];
+                        let (text, offsets) = join(&line);
+                        let bleed = self.settings.bleed;
+                        if let Some(hit) = boxed(&text, &offsets, &(0..text.len()), "LOGIN", bleed)
+                        {
+                            values.push((text, "LOGIN"));
+                            out.push(hit)
+                        }
+                    }
+                }
+            }
+            spans.extend(keys.into_iter().map(|r| (r, "2FA KEY")));
             let tail = text.trim_end_matches(['\\', ' ']);
-            if let Some((_, kind)) = spans.iter().find(|(r, k)| {
+            cut |= row
+                && spans
+                    .iter()
+                    .any(|(r, k)| *k == "LOGIN" && r.end >= tail.len());
+            if cut {
+                wrap = Some((last, "LOGIN", !row))
+            } else if let Some((_, kind)) = spans.iter().find(|(r, k)| {
                 matches!(*k, "ENV" | "AUTH" | "JWT" | "API KEY" | "URI") && r.end >= tail.len()
             }) {
                 if !tail.ends_with(['"', '\'', ';', ',', ')', ']', '}']) {
@@ -437,8 +487,11 @@ impl<'a> Detector<'a> {
             spans.sort_by_key(|(r, _)| (r.start, std::cmp::Reverse(r.end)));
             let mut merged: Vec<Span> = vec![];
             for (r, k) in spans {
-                if let Some((last, _)) = merged.last_mut() {
+                if let Some((last, kind)) = merged.last_mut() {
                     if last.end > r.start {
+                        if k == "LOGIN" {
+                            *kind = k
+                        }
                         last.end = last.end.max(r.end);
                         continue;
                     }

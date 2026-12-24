@@ -135,6 +135,198 @@ fn values_split_by_ocr_are_covered_whole() {
         );
     }
 }
+/// The first pixel and the last one that each row's masks cover, without the bleed.
+fn covered(rows: &[OcrLine], s: &Settings) -> Vec<Option<(i32, i32)>> {
+    let mut lines = rows.to_vec();
+    for (i, w) in lines
+        .iter_mut()
+        .enumerate()
+        .flat_map(|(i, l)| l.iter_mut().map(move |w| (i, w)))
+    {
+        w.y = 10. + i as f32 * 22.;
+    }
+    let hits = Detector::new(s).unwrap().scan(&lines);
+    let shown: Vec<_> = hits.iter().filter(|h| !h.strict).collect();
+    (0..rows.len() as i32)
+        .map(|i| {
+            let row = shown.iter().filter(|h| h.y == 7 + i * 22);
+            row.map(|h| (h.x + 3, h.x + h.width - 3))
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+        })
+        .collect()
+}
+fn width(row: &OcrLine) -> i32 {
+    row.last().map_or(0, |w| (w.x + w.width) as i32)
+}
+#[test]
+fn logins_are_covered_whole() {
+    // Words and gaps as Windows OCR returns them for `email|password|key`, where the key
+    // wraps. A wide gap is text that it left out.
+    type Row<'a> = &'a [(&'a str, f32)];
+    let rows: [(Row, Row); 11] = [
+        (
+            &[("marlow.finch7q@example.com|TQ5rW4pEs*uQ*423|", 0.)],
+            &[("DCMPB5U4MOS7AF5R2FQUOSBEGZGSYEBA", 0.)],
+        ),
+        (
+            &[("tessa.qui1140@example.comlgqYPt!#CLoexapF%l", 0.)],
+            &[("M4M12YHZ2NARTBNLZGCJN4QAVSYEEFNP", 0.)],
+        ),
+        (
+            &[("marlowfinch7q@exampleI_devlTQ5rW4pEs*uQ*4231", 0.)],
+            &[("DCMPB5U4MOS7AF5R2FQUOSBEGZGSYEBA", 0.)],
+        ),
+        (
+            &[
+                ("ma", 0.),
+                ("rlow.", 0.3),
+                ("finch7q@o", 0.5),
+                ("rbitmail", 0.3),
+                (".", 0.4),
+                ("dev", 0.4),
+                ("I", 0.4),
+                ("TQ5", 0.4),
+                ("rW4pEs*uQ*423", 0.3),
+                ("ID", 0.5),
+            ],
+            &[("CMPB5U4t0S7AF5R2FQUOSBEGZGSYEBA", 0.)],
+        ),
+        (
+            &[
+                ("dovie", 0.),
+                (".", 0.4),
+                ("sandor6k@example.com", 0.5),
+                ("I", 0.4),
+                ("!", 8.8),
+                ("qF%T%hM", 0.5),
+                ("I", 0.4),
+                ("KZO", 0.5),
+            ],
+            &[("F2Y145MAYV5UNGHNPYFTUQBWFC4V2", 0.)],
+        ),
+        (
+            &[
+                ("j", 0.),
+                ("unip.harrow3e@example.org", 0.5),
+                ("I", 0.5),
+                ("I", 16.9),
+                ("XCI", 0.4),
+            ],
+            &[("VWF6E2B7AYYAEFFHQ2VY545FBTF6B", 0.)],
+        ),
+        (
+            &[
+                ("rbit.", 0.),
+                ("dev", 0.4),
+                ("I", 0.4),
+                ("uM9tUnvj", 0.5),
+                ("uyf*5$Vo", 0.4),
+                ("I", 0.4),
+                ("DGGCQPZ", 0.4),
+            ],
+            &[("Q27SLE106ERNNBER24PDCLSX1", 0.)],
+        ),
+        (
+            &[
+                ("pellam.crest9a@example.net", 0.),
+                ("I", 0.5),
+                ("xq9AKw54XRkXG$g", 0.4),
+            ],
+            &[("HI", 0.), ("UN117WCERKH46RN2Y7U4UECRCRWTBIZ5", 0.4)],
+        ),
+        (
+            &[
+                ("o", 0.),
+                (")rrin", -0.3),
+                ("_", 0.2),
+                ("vale82@or", 0.2),
+                ("bit.", -0.3),
+                ("dev", 0.4),
+                ("I", 0.4),
+                ("uM9tUnvjuyf*5$Vo", 0.4),
+            ],
+            &[("DGGCQPZQ27SLE106ERNNBER24PDCLSX1", 0.)],
+        ),
+        (
+            &[("amy@example.com", 0.), ("|", 1.), ("Hunter2!pass", 1.)],
+            &[("KZOF", 0.), ("2YI45MAYV5UNGHNPYFTUQBWFC4V2", 0.2)],
+        ),
+        (
+            &[("\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}", 0.)],
+            &[("KZOF2Y145MAYV5UNGHNPYFTUQBWFC4V2", 0.)],
+        ),
+    ];
+    for (login, key) in rows {
+        let next = split(&[("Thanks", 0.), ("for", 1.1), ("buying", 1.1)]);
+        let rows = [split(login), split(key), next];
+        let found = covered(&rows, &Settings::default());
+        let whole = |row| Some((0, width(row)));
+        assert_eq!(found, [whole(&rows[0]), whole(&rows[1]), None], "{login:?}");
+    }
+}
+#[test]
+fn logins_without_a_key() {
+    for text in [
+        "bob@corp.io:hunter2",
+        "bob@corp.io|qwerty",
+        "bob@corp.io;Pa55word",
+        "bob@corp.io:pass/w0rd|JBSWY3DPEHPK3PXP",
+    ] {
+        let row = split(&[("login", 0.), (text, 1.1), ("works", 1.1)]);
+        let end = 61 + text.len() as i32 * 10;
+        let found = covered(&[row], &Settings::default());
+        assert_eq!(found, [Some((61, end))], "{text}");
+    }
+    // The password stays covered in a profile that shows email addresses.
+    let s = Settings {
+        email: false,
+        ..Settings::default()
+    };
+    let found = covered(&[split(&[("bob@corp.io:hunter2", 0.)])], &s);
+    assert_eq!(found, [Some((110, 190))]);
+}
+#[test]
+fn text_like_a_login_stays_visible() {
+    let s = Settings {
+        email: false,
+        ipv4: false,
+        ..Settings::default()
+    };
+    for text in [
+        "git@github.com:acme/app.git",
+        "scp notes.txt bob@corp.io:~/notes",
+        "root@web1.corp.io:/etc# ls",
+        "ssh bob@corp.io:2222",
+        "https://bob@corp.io:8443/a",
+        "bob@corp.io, amy@corp.io; joe@corp.io.",
+        "bob@corp.io;amy@corp.io",
+        "<bob@corp.io>: 550 unknown user",
+        "mailto:bob@corp.io?subject=Hello",
+        "Write to bob@corp.io I think that works",
+        "bob@corp.io | www.corp.io | +380 44 123 4567",
+        "bob@corp.io | LinkedIn | Kyiv office 4B",
+        "npm i @acme/kit@1.2.3 | tee install.log",
+        "uses: actions/checkout@f0447bf06aa65bf41cbcb8dc59be1676534b620c",
+        "IBAN UA213223130000026007233566001",
+        "GB29 NWBK 6016 1331 9268 19",
+        "MD5 D41D8CD98F00B204E9800998ECF8427E",
+        "id 01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "MAX_UPLOAD_SIZE_IN_BYTES_2026",
+        "INVOICE 2026 PAYMENT DUE 31 DECEMBER",
+        "| id | GPT4oMini2 | yes |",
+    ] {
+        let words: Vec<_> = text.split(' ').map(|w| (w, 1.1)).collect();
+        let rows = [split(&words), split(&[("OK", 0.), ("thanks", 1.1)])];
+        assert_eq!(covered(&rows, &s), [None, None], "{text}");
+        // In proportional text the spaces are narrower than in monospaced text.
+        let words: Vec<_> = text.split(' ').map(|w| (w, 0.7)).collect();
+        assert_eq!(covered(&[split(&words)], &s), [None], "{text}");
+    }
+    // Text that could not be read is only covered next to a key.
+    let unread = "\u{fffd}".repeat(20);
+    let rows = [split(&[(&unread, 0.)]), split(&[("Thanks", 0.)])];
+    assert_eq!(covered(&rows, &Settings::default()), [None, None]);
+}
 #[test]
 fn words_near_an_address_stay_visible() {
     let line = split(&[

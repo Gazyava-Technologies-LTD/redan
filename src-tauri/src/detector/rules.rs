@@ -87,6 +87,22 @@ pub fn continuation(text: &str, explicit: bool) -> Option<Range<usize>> {
     }
     Some(m.range())
 }
+fn email() -> &'static Regex {
+    re!(r"(?i)[\w.%+|-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+")
+}
+/// Every email address on a line, also read without the gaps that OCR adds.
+pub fn addresses(text: &str, mended: Option<&(String, Vec<usize>)>) -> Vec<Range<usize>> {
+    let mut out: Vec<_> = email().find_iter(text).map(|m| m.range()).collect();
+    if let Some((mended, origin)) = mended {
+        for m in email().find_iter(mended) {
+            let range = super::restore(origin, m.range());
+            out.retain(|r| r.end <= range.start || r.start >= range.end);
+            out.push(range)
+        }
+        out.sort_by_key(|r| r.start)
+    }
+    out
+}
 pub fn find(text: &str, s: &Settings, pem: &mut bool) -> Vec<Span> {
     let mut out = vec![];
     if *pem || re!(r"(?i)-+\s*BEGIN\s+.*PRIVATE\s*KEY").is_match(text) {
@@ -129,10 +145,7 @@ pub fn find(text: &str, s: &Settings, pem: &mut bool) -> Vec<Span> {
         "URI",
     );
     if s.email {
-        add(
-            re!(r"(?i)[\w.%+|-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)+"),
-            "EMAIL",
-        )
+        add(email(), "EMAIL")
     }
     for c in
         re!(r#"(?i)\b(?:Authorization\s*:\s*)?(?:Bearer|Basic)\s+([a-z0-9_./+=~-][^\s"'`,;<>]*)"#)

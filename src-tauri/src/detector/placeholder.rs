@@ -153,6 +153,9 @@ fn invent(value: &str, kind: &str, host: Option<&str>, n: usize) -> String {
     let len = folded.chars().count();
     match kind {
         "EMAIL" => return numbered("user", n) + "@" + host.unwrap_or("example.com"),
+        "LOGIN" if value.contains('@') => {
+            return numbered("user", n) + "@example.com|password";
+        }
         "CARD" => return card(value, n),
         "PATH" => return numbered("user", n),
         "PEM" => return token(n, len),
