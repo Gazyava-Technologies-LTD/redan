@@ -30,7 +30,7 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -50,9 +50,9 @@ jobs:
             tesseract-ocr tesseract-ocr-eng
       - run: npm ci
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
-      - name: Check the installed Vision or Tesseract provider
-        if: runner.os != 'Windows'
+      - name: Check the installed Windows OCR, Vision or Tesseract provider
         run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml native_ocr -- --ignored
       - run: npm run build
       - run: npm run tauri bundle -- --bundles ${{ matrix.bundles }}
