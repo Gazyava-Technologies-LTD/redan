@@ -252,3 +252,26 @@ fn unrelated_rows_are_excluded() {
         1
     )
 }
+#[test]
+fn finds_every_occurrence() {
+    let lines = [
+        vec![word("Orbit", 0.), word("api.orbit.dev", 70.)],
+        vec![],
+        vec![word("Zoë", 0.), word("Lee", 40.), word("ZOËLEE", 100.)],
+        vec![word("or", 0.), word("bit", 21.)],
+    ];
+    let boxes = |term| -> Vec<_> {
+        find(&lines, term, 0)
+            .iter()
+            .map(|h| (h.kind, h.x, h.width))
+            .collect()
+    };
+    assert_eq!(
+        boxes("orbit"),
+        [("MATCH", 0, 50), ("MATCH", 110, 50), ("MATCH", 0, 51)]
+    );
+    assert_eq!(boxes(" zoë  lee "), [("MATCH", 0, 70), ("MATCH", 100, 60)]);
+    // Punctuation is literal, and an empty term matches nothing.
+    assert_eq!(boxes("t.d"), [("MATCH", 150, 30)]);
+    assert!(boxes(".*").is_empty() && boxes(" ").is_empty());
+}

@@ -137,3 +137,132 @@ fn export_check_follows_strict_mode_undo_and_rescans(cx: &mut TestAppContext) {
         assert!(v.export_warning().is_some());
     });
 }
+
+/// A capture whose text reads "Orbit" at x 10 and x 60, with "orbit" typed in the find bar.
+fn searched(cx: &mut TestAppContext) -> WindowHandle<Editor> {
+    let (tx, _) = async_channel::unbounded();
+    let window = cx.add_window(|_, cx| Editor::new(tx, Settings::default(), cx));
+    window
+        .update(cx, |v, w, cx| {
+            let image = RgbaImage::from_pixel(100, 60, image::Rgba([255; 4]));
+            v.load(Arc::new(image), vec![], false, None, cx);
+            v.lines = vec![[10., 60.]
+                .map(|x| Word {
+                    text: "Orbit".into(),
+                    x,
+                    y: 10.,
+                    width: 25.,
+                    height: 10.,
+                })
+                .into()];
+            press(v, "ctrl-f o r b i t", w, cx);
+            assert_eq!((v.query.as_str(), v.matches().len()), ("orbit", 2));
+        })
+        .unwrap();
+    window
+}
+fn press(v: &mut Editor, keys: &'static str, w: &mut Window, cx: &mut Context<Editor>) {
+    for key in keys.split(' ') {
+        let mut keystroke = Keystroke::parse(key).unwrap();
+        if key.len() == 1 {
+            keystroke.key_char = Some(key.into())
+        }
+        let e = KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: false,
+        };
+        v.key(&e, w, cx)
+    }
+}
+fn enabled(v: &Editor) -> Vec<bool> {
+    v.edits().masks.iter().map(|m| m.enabled).collect()
+}
+
+#[gpui::test]
+fn find_masks_every_match_in_one_step(cx: &mut TestAppContext) {
+    searched(cx)
+        .update(cx, |v, w, cx| {
+            press(v, "enter", w, cx);
+            assert_eq!(
+                rects(v),
+                [Rect::new(7, 7, 31, 16), Rect::new(57, 7, 31, 16)]
+            );
+            let out = pixels::render(&v.image, v.edits(), &v.cfg);
+            assert_eq!(out.get_pixel(12, 12).0, [0, 0, 0, 255]);
+            assert_eq!(out.get_pixel(62, 12).0, [0, 0, 0, 255]);
+            // Nothing is left to mask, so a second Enter adds no undo step and does not copy.
+            press(v, "enter", w, cx);
+            assert_eq!(v.history.len(), 2);
+            press(v, "ctrl-z", w, cx);
+            assert!(rects(v).is_empty() && v.finding);
+            press(v, "ctrl-y", w, cx);
+            assert_eq!(enabled(v), [true, true]);
+            press(v, "escape", w, cx);
+            assert!(!v.finding && v.field.is_empty());
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn found_masks_can_be_restored_and_survive_a_rescan(cx: &mut TestAppContext) {
+    searched(cx)
+        .update(cx, |v, w, cx| {
+            press(v, "enter", w, cx);
+            v.command("eye:0", w, cx);
+            assert_eq!(enabled(v), [false, true]);
+            press(v, "enter", w, cx);
+            assert_eq!(enabled(v), [true, true]);
+            v.rescan(vec![], None, cx);
+            assert_eq!(rects(v).len(), 2);
+            v.active = Some(0);
+            v.command("Delete", w, cx);
+            assert_eq!(rects(v), [Rect::new(57, 7, 31, 16)]);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn find_skips_cropped_and_covered_text(cx: &mut TestAppContext) {
+    searched(cx)
+        .update(cx, |v, w, cx| {
+            let mut e = v.edits().clone();
+            e.crop = Rect::new(0, 0, 50, 60);
+            e.masks.push(hit(0).into());
+            e.masks[0].r = Rect::new(0, 0, 50, 30);
+            v.commit(e, cx);
+            assert_eq!(v.matches().len(), 1);
+            press(v, "enter", w, cx);
+            assert_eq!((rects(v).len(), v.history.len()), (1, 2));
+            // A new image starts with an empty find bar and none of the old text.
+            let image = v.image.clone();
+            v.load(image, vec![], false, None, cx);
+            assert!(v.lines.is_empty() && v.query.is_empty() && !v.finding);
+        })
+        .unwrap();
+}
+
+#[gpui::test]
+fn sample_text_lines_up_with_its_masks(cx: &mut TestAppContext) {
+    let (tx, _) = async_channel::unbounded();
+    let view = cx.update(|cx| cx.new(|cx| Editor::new(tx, Settings::default(), cx)));
+    view.update(cx, |v, _| {
+        v.finding = true;
+        for (i, term) in [
+            "sk-demo-1234567890abcdef",
+            "192.168.100.24",
+            "alex@orbit.dev",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            v.query = term.into();
+            let (found, mask) = (v.matches()[0].r, v.edits().masks[i].r);
+            let near = |a: i32, b: i32| (a - b).abs() <= 10;
+            assert!(
+                near(found.x, mask.x) && near(found.y, mask.y) && near(found.right(), mask.right()),
+                "{term}: {found:?} {mask:?}"
+            );
+        }
+    });
+}

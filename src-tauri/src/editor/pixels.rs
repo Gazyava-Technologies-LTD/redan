@@ -83,6 +83,12 @@ pub struct Mask {
     pub enabled: bool,
     pub strict: bool,
 }
+impl Mask {
+    /// Masks the person added, by drawing or by searching, rather than the detector.
+    pub fn added(&self) -> bool {
+        matches!(self.kind, "MANUAL" | "MATCH")
+    }
+}
 impl From<Hit> for Mask {
     fn from(h: Hit) -> Self {
         Self {
@@ -121,26 +127,28 @@ impl Edits {
     /// Replaces the automatic masks with new scan results.
     pub fn redetect(&mut self, hits: Vec<Hit>) {
         self.found = hits.into_iter().map(Mask::from).collect();
-        self.masks.retain(|m| m.kind == "MANUAL");
+        self.masks.retain(Mask::added);
         self.masks.extend(self.found.iter().cloned());
     }
     /// Kinds of the detected secrets that the export would show, in whole or in part.
     pub fn uncovered(&self, s: &Settings) -> Vec<&'static str> {
-        let applies = |m: &&Mask| !m.strict || s.strict;
         self.found
             .iter()
-            .filter(applies)
-            .filter(|hit| {
-                let mut bare = vec![hit.r.clip(self.crop)];
-                bare.retain(|r| r.w > 0 && r.h > 0);
-                // Any mask counts as cover, so a manual one can stand in for the original.
-                for m in self.masks.iter().filter(applies).filter(|m| m.enabled) {
-                    bare = bare.into_iter().flat_map(|b| b.minus(m.r)).collect();
-                }
-                !bare.is_empty()
-            })
+            .filter(|hit| (!hit.strict || s.strict) && !self.covers(hit.r, s))
             .map(|hit| hit.kind)
             .collect()
+    }
+    /// Whether enabled masks, alone or together, hide all of `r` that is inside the crop.
+    pub fn covers(&self, r: Rect, s: &Settings) -> bool {
+        let mut bare = vec![r.clip(self.crop)];
+        bare.retain(|r| r.w > 0 && r.h > 0);
+        // Any mask counts as cover, so a manual one can stand in for the original.
+        for m in &self.masks {
+            if m.enabled && (!m.strict || s.strict) {
+                bare = bare.into_iter().flat_map(|b| b.minus(m.r)).collect();
+            }
+        }
+        bare.is_empty()
     }
     pub fn visible(&self, i: usize, s: &Settings) -> bool {
         let m = &self.masks[i];

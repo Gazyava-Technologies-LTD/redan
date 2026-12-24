@@ -9,7 +9,7 @@ mod sanitize;
 mod snip;
 #[cfg(target_os = "linux")]
 mod wayland_shortcuts;
-use detector::{Detector, Hit, Settings};
+use detector::{Detector, Hit, OcrLine, Settings};
 use editor::Editor;
 use global_hotkey::hotkey::HotKey as Shortcut;
 use gpui::{prelude::*, *};
@@ -38,7 +38,12 @@ enum Event {
     Configure(Settings),
     Grabbed(u64, &'static str, Result<Vec<capture::Display>, String>),
     Cancel,
-    Scanned(u64, Arc<RgbaImage>, bool, Result<Vec<Hit>, String>),
+    Scanned(
+        u64,
+        Arc<RgbaImage>,
+        bool,
+        Result<(Vec<OcrLine>, Vec<Hit>), String>,
+    ),
     Sanitized(String),
 }
 
@@ -64,7 +69,8 @@ fn scan(tx: Bus, id: u64, image: Arc<RgbaImage>, rescan: bool, cfg: Settings) {
             if lines.iter().flatten().all(|w| w.text.trim().is_empty()) {
                 return Err("No readable text · Review manually".into());
             }
-            Ok(Detector::new(&cfg)?.scan(&lines))
+            let hits = Detector::new(&cfg)?.scan(&lines);
+            Ok((lines, hits))
         });
         let _ = tx.try_send(Event::Scanned(id, image, rescan, result));
     });
@@ -125,6 +131,7 @@ fn main() {
                         "editor-light",
                         "crop",
                         "redactions",
+                        "find",
                         "settings",
                     ] {
                         h.update(cx, |v, _, cx| v.demo_state(state, cx)).unwrap();
@@ -277,16 +284,21 @@ fn main() {
                             let _ = tx.try_send(Event::Open);
                         }
                         Event::Scanned(id, image, rescan, result) if id == generation => {
-                            let (hits, err) = match result {
-                                Ok(h) => (h, None),
-                                Err(e) => (vec![], Some(e)),
+                            let (found, err) = match result {
+                                Ok(found) => (Some(found), None),
+                                Err(e) => (None, Some(e)),
                             };
+                            let (lines, hits) = found.unzip();
+                            let hits = hits.unwrap_or_default();
                             cx.update(|a| {
                                 view.update(a, |v, cx| {
                                     if rescan {
                                         v.rescan(hits, err, cx)
                                     } else {
                                         v.load(image, hits, false, err, cx)
+                                    }
+                                    if let Some(lines) = lines {
+                                        v.lines = lines
                                     }
                                 })
                             });

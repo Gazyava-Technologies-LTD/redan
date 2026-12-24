@@ -92,6 +92,7 @@ impl Editor {
             "Inspector" => "Toggle redactions",
             "Fit" => "Fit to window",
             "Ink" => "Change annotation color",
+            "Find" => "Find and redact",
             _ if id.starts_with("eye:") => "Toggle mask",
             _ if id.starts_with("focus:") => "Inspect mask",
             _ => id,
@@ -268,12 +269,13 @@ impl Editor {
         value: &str,
         p: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
         const INSET: Pixels = px(8.);
         let editing = self.field == name;
         let caret = self.caret;
         let (shown, color) = if value.is_empty() && !editing {
-            ("Add…".to_owned(), p.muted)
+            let hint = if name == "Find" { "Find…" } else { "Add…" };
+            (hint.to_owned(), p.muted)
         } else {
             (text::shown(value), p.fg)
         };
@@ -381,6 +383,45 @@ impl Editor {
             .border_1()
             .border_color(rgb(if editing { p.accent } else { p.base }))
             .child(input.size_full())
+    }
+    fn find_bar(
+        &self,
+        total: usize,
+        left: usize,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let status = if self.lines.is_empty() {
+            "No text to search".into()
+        } else if self.query.trim().is_empty() {
+            String::new()
+        } else if total == 0 {
+            "No matches".into()
+        } else if left == 0 {
+            format!("{total} masked")
+        } else if left < total {
+            format!("{left} of {total} unmasked")
+        } else if total == 1 {
+            "1 match".into()
+        } else {
+            format!("{total} matches")
+        };
+        row()
+            .absolute()
+            .top(px(8.))
+            .right(px(8.))
+            .p(px(6.))
+            .gap(px(6.))
+            .bg(rgb(p.panel))
+            .border_1()
+            .border_color(rgb(p.line))
+            .rounded(px(4.))
+            // Drags that started on the image still need the move and release events.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.text_field("Find", &self.query, p, cx).w(px(180.)))
+            .child(div().w(px(118.)).text_color(rgb(p.muted)).child(status))
+            .child(self.button("Mask matches", "", "Mask all", left > 0, cx))
+            .child(self.button("Close find", "X", "", false, cx))
     }
     fn settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.draft;
@@ -584,6 +625,7 @@ impl Render for Editor {
         ] {
             tools = tools.child(self.button(id, ic, "", self.tool == id, cx));
         }
+        tools = tools.child(self.button("Find", "Search", "", self.finding, cx));
         if self.tool == "Crop" {
             tools = tools
                 .child(self.button("Apply", "Check", "", false, cx))
@@ -656,6 +698,23 @@ impl Render for Editor {
                     );
                 }
             }
+            let mut matches = self.matches();
+            let total = matches.len();
+            matches.retain(|m| !self.edits().covers(m.r, &self.cfg));
+            for m in &matches {
+                let rect = m.r.clip(r);
+                canvas = canvas.child(
+                    div()
+                        .absolute()
+                        .left(px(v.x + rect.x as f32 * z))
+                        .top(px(v.y - 60. + rect.y as f32 * z))
+                        .w(px(rect.w as f32 * z))
+                        .h(px(rect.h as f32 * z))
+                        .bg(rgba((p.blue << 8) | 60))
+                        .border_1()
+                        .border_color(rgb(p.blue)),
+                );
+            }
             if let Some(rect) = self
                 .pending
                 .or_else(|| self.active.map(|i| self.edits().masks[i].r.clip(r)))
@@ -701,6 +760,9 @@ impl Render for Editor {
                             .bg(rgb(p.accent)),
                     )
                 }
+            }
+            if self.finding {
+                canvas = canvas.child(self.find_bar(total, matches.len(), p, cx));
             }
         } else {
             canvas = canvas

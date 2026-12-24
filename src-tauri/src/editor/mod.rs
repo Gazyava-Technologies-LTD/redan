@@ -5,7 +5,7 @@ mod tests;
 mod text;
 mod ui;
 use crate::{
-    detector::{Detector, Hit},
+    detector::{self, Detector, Hit, OcrLine, Word},
     Bus, Event, Settings,
 };
 use gpui::{prelude::*, *};
@@ -49,6 +49,38 @@ pub fn sample() -> (RgbaImage, Vec<Hit>) {
     .collect();
     (im, hits)
 }
+/// The text in the sample image, which is set in a fixed-width font and never goes through OCR.
+fn sample_lines() -> Vec<OcrLine> {
+    const ADVANCE: f32 = 18.6;
+    [
+        "// Production configuration",
+        "export const config = {",
+        "  apiUrl: 'https://api.orbit.dev',",
+        "  apiKey: 'sk-demo-1234567890abcdef',",
+        "",
+        "  database: {",
+        "    host: '192.168.100.24',",
+        "    port: 5432,",
+        "  },",
+        "",
+        "  adminEmail: 'alex@orbit.dev',",
+        "  debug: false,",
+        "};",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, line)| {
+        let text = line.trim_start();
+        vec![Word {
+            text: text.into(),
+            x: 125. + (line.len() - text.len()) as f32 * ADVANCE,
+            y: 122. + i as f32 * 46.5,
+            width: text.len() as f32 * ADVANCE,
+            height: 34.,
+        }]
+    })
+    .collect()
+}
 #[derive(Clone, Copy)]
 enum Drag {
     Draw(Pt),
@@ -80,6 +112,10 @@ pub struct Editor {
     pub busy: bool,
     pub demo: bool,
     pub error: bool,
+    /// Recognized text of the current image. Kept in memory only, for the find bar.
+    pub lines: Vec<OcrLine>,
+    finding: bool,
+    query: String,
     history: Vec<Edits>,
     index: usize,
     preview: Arc<RenderImage>,
@@ -115,6 +151,9 @@ impl Editor {
             busy: false,
             demo: true,
             error: false,
+            lines: sample_lines(),
+            finding: false,
+            query: String::new(),
             history: vec![edits],
             index: 0,
             preview,
@@ -155,7 +194,14 @@ impl Editor {
                 self.cfg.bg = 5;
                 self.active = Some(0);
             }
+            "find" => {
+                self.finding = true;
+                self.field = "Find".into();
+                self.query = "orbit".into();
+                self.caret = text::Caret::at(self.query.len());
+            }
             "settings" => {
+                self.close_find();
                 self.draft = self.cfg.clone();
                 self.note.clear();
                 self.panel = "Settings".into();
@@ -188,6 +234,10 @@ impl Editor {
         self.up(point(px(240.), px(210.)), v, cx);
         self.command("Apply", w, cx);
         assert_eq!(self.edits().crop, Rect::new(0, 0, 400, 300));
+        self.command("Find", w, cx);
+        self.query = "apiurl".into();
+        self.command("Mask matches", w, cx);
+        assert_eq!(self.edits().masks.last().unwrap().kind, "MATCH");
         self.command("Settings", w, cx);
         self.click_field("Regex patterns", 0, 1, false);
         for keys in "a c left b home shift-right d".split(' ') {
@@ -222,6 +272,9 @@ impl Editor {
         self.error = err.is_some();
         self.note = err.unwrap_or_else(|| "Local OCR".into());
         self.image = image;
+        self.lines = if demo { sample_lines() } else { vec![] };
+        self.query.clear();
+        self.close_find();
         self.panel.clear();
         self.reset();
         self.refresh(cx);
@@ -319,12 +372,51 @@ impl Editor {
             ((v.y + v.h / 2 - r.y - r.h / 2) as f32) * self.zoom,
         );
     }
+    fn close_find(&mut self) {
+        self.finding = false;
+        self.field.clear()
+    }
+    /// Occurrences of the find bar's text inside the crop.
+    fn matches(&self) -> Vec<Mask> {
+        if !self.finding || self.busy {
+            return vec![];
+        }
+        let crop = self.edits().crop;
+        detector::find(&self.lines, &self.query, self.cfg.bleed)
+            .into_iter()
+            .map(Mask::from)
+            .filter(|m| {
+                let r = m.r.clip(crop);
+                r.w > 0 && r.h > 0
+            })
+            .collect()
+    }
+    fn mask_matches(&mut self, cx: &mut Context<Self>) {
+        let mut e = self.edits().clone();
+        let mut n = 0;
+        for m in self.matches() {
+            if e.covers(m.r, &self.cfg) {
+                continue;
+            }
+            n += 1;
+            // Restore a match that was masked before and then revealed.
+            match e.masks.iter_mut().find(|old| old.added() && old.r == m.r) {
+                Some(old) => old.enabled = true,
+                None => e.masks.push(m),
+            }
+        }
+        if n > 0 {
+            self.note = format!("Masked {n} {}", if n == 1 { "match" } else { "matches" });
+            self.commit(e, cx)
+        }
+    }
     fn field_value(&mut self) -> Option<&mut String> {
         match self.field.as_str() {
             "Capture shortcut" => Some(&mut self.draft.shortcut),
             "Clipboard shortcut" => Some(&mut self.draft.sanitize_shortcut),
             "Private terms" => Some(&mut self.draft.literals),
             "Regex patterns" => Some(&mut self.draft.patterns),
+            "Find" => Some(&mut self.query),
             _ => None,
         }
     }
@@ -361,13 +453,24 @@ impl Editor {
             self.command("Cancel", window, cx);
             return;
         }
-        if self.panel == "Settings" {
+        let find = self.field == "Find";
+        if find && key == "enter" {
+            self.command("Mask matches", window, cx);
+            return;
+        }
+        // The find bar leaves the editor's own shortcuts working.
+        let shortcut = find
+            && ctrl
+            && !k.modifiers.alt
+            && matches!(key, "f" | "z" | "y" | "o" | "s" | "0" | "1" | ",");
+        if self.panel == "Settings" || (find && !shortcut) {
             let mut caret = self.caret;
             if let Some(v) = self.field_value() {
                 match key {
                     "v" if ctrl && !k.modifiers.alt => {
                         if let Some(t) = cx.read_from_clipboard().and_then(|v| v.text()) {
-                            caret.insert(v, &t.replace("\r\n", "\n"))
+                            let t = t.replace("\r\n", "\n");
+                            caret.insert(v, &if find { t.replace('\n', " ") } else { t })
                         }
                     }
                     "c" | "x" if ctrl && !k.modifiers.alt => {
@@ -394,6 +497,7 @@ impl Editor {
                 "v" => "Paste",
                 "o" => "Open",
                 "s" => "Save",
+                "f" => "Find",
                 "c" => "Copy",
                 "0" => "Fit",
                 "1" => "Actual",
@@ -430,19 +534,33 @@ impl Editor {
                 self.pending = None;
                 self.active = None;
                 self.drag = None;
+                self.field.clear();
                 self.panel.clear()
             }
+            "Find" => {
+                if self.busy {
+                    self.note = "Finish the scan before searching".into()
+                } else {
+                    self.panel.clear();
+                    self.finding = true;
+                    self.field = cmd.into();
+                    self.scroll = px(0.);
+                    self.caret = text::Caret::all(&self.query)
+                }
+            }
+            "Close find" => self.close_find(),
+            "Mask matches" => self.mask_matches(cx),
             "Cancel" => {
                 self.panel.clear();
                 self.tool = "Select".into();
                 self.pending = None;
                 self.active = None;
                 self.drag = None;
-                self.field.clear()
+                self.close_find()
             }
             "Delete" => {
                 if let Some(i) = self.active.take() {
-                    if e.masks[i].kind == "MANUAL" {
+                    if e.masks[i].added() {
                         e.masks.remove(i);
                         self.commit(e, cx)
                     } else {
@@ -527,7 +645,7 @@ impl Editor {
                 self.note.clear();
                 self.panel = cmd.into();
                 self.draft = self.cfg.clone();
-                self.field.clear()
+                self.close_find()
             }
             "Folder" => {
                 if let Some(f) = rfd::FileDialog::new().pick_folder() {
@@ -665,6 +783,7 @@ impl Editor {
         self.pan.1 *= self.zoom / old;
     }
     fn down(&mut self, p: Point<Pixels>, v: View) {
+        self.field.clear();
         let pos = v.pixel(p);
         let view = self.edits().crop;
         if self.tool == "Pan" {

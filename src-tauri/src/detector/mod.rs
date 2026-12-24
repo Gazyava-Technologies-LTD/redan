@@ -1,4 +1,4 @@
-//! Offset-based matching. Only geometry and category names leave the detector.
+//! Offset-based matching. Hits carry only geometry and category names, never the matched text.
 mod rules;
 #[cfg(test)]
 mod tests;
@@ -86,6 +86,84 @@ pub struct Hit {
     pub strict: bool,
 }
 type Span = (Range<usize>, &'static str);
+type Offsets<'a> = Vec<(Range<usize>, &'a Word)>;
+/// Joins the words of a line, keeping the byte range each one occupies.
+fn join(words: &OcrLine) -> (String, Offsets<'_>) {
+    let mut text = String::new();
+    let mut offsets = vec![];
+    let mut previous: Option<&Word> = None;
+    for w in words.iter().filter(|w| !w.text.is_empty()) {
+        // Do not insert whitespace in a token split by the OCR engine.
+        if previous.is_some_and(|prior| {
+            let gap = w.x - prior.x - prior.width;
+            gap < -1. || gap > prior.height.min(w.height) * 0.18
+        }) {
+            text.push(' ')
+        }
+        previous = Some(w);
+        let start = text.len();
+        text.push_str(&w.text);
+        offsets.push((start..text.len(), w));
+    }
+    (text, offsets)
+}
+/// Boxes a byte range of joined text, grown by the bleed.
+fn boxed(
+    text: &str,
+    offsets: &Offsets,
+    range: &Range<usize>,
+    kind: &'static str,
+    bleed: u32,
+) -> Option<Hit> {
+    let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, 0f32, 0f32);
+    for (bytes, w) in offsets {
+        let a = bytes.start.max(range.start);
+        let z = bytes.end.min(range.end);
+        if z <= a {
+            continue;
+        }
+        // Regex offsets are bytes. Count Unicode scalars within the OCR word.
+        let unit = w.width / w.text.chars().count() as f32;
+        l = l.min(w.x + unit * text[bytes.start..a].chars().count() as f32);
+        r = r.max(w.x + unit * text[bytes.start..z].chars().count() as f32);
+        t = t.min(w.y);
+        b = b.max(w.y + w.height);
+    }
+    (r > l && b > t).then(|| {
+        let p = bleed.min(12) as i32;
+        let (x, y) = (l.floor() as i32 - p, t.floor() as i32 - p);
+        Hit {
+            kind,
+            x,
+            y,
+            width: r.ceil() as i32 + p - x,
+            height: b.ceil() as i32 + p - y,
+            strict: kind == "TOKEN",
+        }
+    })
+}
+/// Every occurrence of a plain-text term, ignoring case and how words are spaced.
+pub fn find(lines: &[OcrLine], term: &str, bleed: u32) -> Vec<Hit> {
+    let words: Vec<_> = term.split_whitespace().map(regex::escape).collect();
+    if words.is_empty() {
+        return vec![];
+    }
+    let Ok(re) = RegexBuilder::new(&words.join(r"\s*"))
+        .size_limit(1024 * 1024)
+        .case_insensitive(true)
+        .build()
+    else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for (text, offsets) in lines.iter().map(join) {
+        out.extend(
+            re.find_iter(&text)
+                .filter_map(|m| boxed(&text, &offsets, &m.range(), "MATCH", bleed)),
+        )
+    }
+    out
+}
 pub struct Detector<'a> {
     settings: &'a Settings,
     custom: Vec<Regex>,
@@ -128,22 +206,7 @@ impl<'a> Detector<'a> {
         let mut pem = false;
         let mut wrap: Option<(&Word, &str, bool)> = None;
         for words in lines {
-            let mut text = String::new();
-            let mut offsets = vec![];
-            let mut previous: Option<&Word> = None;
-            for w in words.iter().filter(|w| !w.text.is_empty()) {
-                // Do not insert whitespace in a token split by the OCR engine.
-                if previous.is_some_and(|prior| {
-                    let gap = w.x - prior.x - prior.width;
-                    gap < -1. || gap > prior.height.min(w.height) * 0.18
-                }) {
-                    text.push(' ')
-                }
-                previous = Some(w);
-                let start = text.len();
-                text.push_str(&w.text);
-                offsets.push((start..text.len(), w));
-            }
+            let (text, offsets) = join(words);
             if text.is_empty() {
                 continue;
             }
@@ -221,32 +284,7 @@ impl<'a> Detector<'a> {
                     .iter()
                     .any(|(m, _)| m.start <= r.start && m.end >= r.end)
             })) {
-                let (mut l, mut t, mut r, mut b) = (f32::MAX, f32::MAX, 0f32, 0f32);
-                for (bytes, w) in &offsets {
-                    let a = bytes.start.max(range.start);
-                    let z = bytes.end.min(range.end);
-                    if z <= a {
-                        continue;
-                    }
-                    // Regex offsets are bytes. Count Unicode scalars within the OCR word.
-                    let unit = w.width / w.text.chars().count() as f32;
-                    l = l.min(w.x + unit * text[bytes.start..a].chars().count() as f32);
-                    r = r.max(w.x + unit * text[bytes.start..z].chars().count() as f32);
-                    t = t.min(w.y);
-                    b = b.max(w.y + w.height);
-                }
-                if r > l && b > t {
-                    let p = self.settings.bleed.min(12) as i32;
-                    let (x, y) = (l.floor() as i32 - p, t.floor() as i32 - p);
-                    out.push(Hit {
-                        kind,
-                        x,
-                        y,
-                        width: r.ceil() as i32 + p - x,
-                        height: b.ceil() as i32 + p - y,
-                        strict: *kind == "TOKEN",
-                    });
-                }
+                out.extend(boxed(&text, &offsets, range, kind, self.settings.bleed))
             }
         }
         out

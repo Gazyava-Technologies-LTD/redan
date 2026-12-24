@@ -32,7 +32,7 @@ Use the panel icon to hide the inspector or the sun and moon icon to cycle throu
 ## Your first screenshot
 
 1. **Capture or paste.** Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> to capture a region, window, or screen. Already have an image? Paste it into Redan or drop in a PNG, JPEG, or WebP.
-2. **Review the masks.** Click a category in **Redactions** to zoom to that match. Drag a mask to move it or pull a corner to resize it. Use **Redact** to cover anything the scan missed.
+2. **Review the masks.** Click a category in **Redactions** to zoom to that match. Drag a mask to move it or pull a corner to resize it. Use **Redact** to cover anything the scan missed, or press <kbd>Ctrl</kbd> + <kbd>F</kbd> to mask every occurrence of a word.
 3. **Copy or save.** Press <kbd>Enter</kbd> to copy the edited image and dismiss the editor, or <kbd>Ctrl</kbd> + <kbd>S</kbd> to save a flattened PNG. Redan asks first if a detected secret is revealed or no longer fully covered. Choose **Settings → Screenshot folder → Choose** to set a default destination.
 
 | Review detected text | Crop before sharing |
@@ -63,11 +63,13 @@ This shortcut uses your detection rules and strict mode. It skips the editor and
 | Undo / redo | <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd> or <kbd>Ctrl+Shift+Z</kbd> |
 | Copy and dismiss | <kbd>Ctrl+C</kbd> or <kbd>Enter</kbd> |
 | Save PNG | <kbd>Ctrl+S</kbd> |
+| Find a word, then mask every match | <kbd>Ctrl+F</kbd>, then <kbd>Enter</kbd> |
 
 On macOS, use <kbd>Cmd</kbd> for Ctrl and <kbd>Option</kbd> for Alt. Change or disable either global shortcut in **Settings**. If your desktop reserves a shortcut, choose a different combination.
 
 - **Capture** a region on one display, click a window, or press Enter for the focused display. Window capture can include obscured areas. Right-click or use the × button to cancel.
 - **Select** an automatic mask to reveal or restore it. A red outline marks a revealed match. Select a manual mask and press Delete to remove it. Moving or shrinking a mask can expose text, so Redan checks that every detected area is still covered before you copy or save.
+- **Find** outlines matches in the recognized text as you type, ignoring case and including parts of longer words. Press Enter or **Mask all** to cover them in one undo step. It can only find text that OCR read correctly, and a phrase that wraps onto a second line is not matched.
 - **Zoom** with the scroll wheel and pan with the hand tool or middle mouse button. The preview scale has no effect on export resolution.
 - **Frame** adds an optional backdrop, padding, rounded corners, and shadow. Redan remembers these settings separately from the interface theme.
 - **Close** discards the current image and leaves Redan in the tray. A new capture replaces the current session. Use **Quit** in the tray menu to exit.
@@ -84,8 +86,8 @@ Redan runs OCR locally and keeps the original image in memory for undo. It has n
 <summary><strong>How masking, detection rules, and local storage work</strong></summary>
 
 - **Export.** Redan overwrites enabled mask rectangles before compositing the frame. Pill uses an opaque base. Mosaic generates blocks independently of the covered pixels. Arrows, outlines, and disabled masks provide no protection. Saving re-encodes the flattened pixels as a PNG.
-- **Recognition.** The OCR provider and Rust detector keep recognized text local. The editor receives categories and pixel rectangles. Character positions within a word are estimates. Increase redaction bleed if proportional fonts leave edges exposed.
-- **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules rescans the capture and resets automatic mask positions and visibility. Manual edits and crops stay in place. If the rescan fails, existing masks and undo history are kept.
+- **Recognition.** The OCR provider and Rust detector keep recognized text local. The editor receives categories, pixel rectangles, and the recognized text of the current image, which it keeps in memory for **Find** and discards with the image. Character positions within a word are estimates. Increase redaction bleed if proportional fonts leave edges exposed.
+- **Detection rules.** Plain-text matches ignore case. Regex rules use Rust syntax, one per line, for example `(?i)[a-z0-9.-]+\.corp\.local`. Changing rules rescans the capture and resets automatic mask positions and visibility. Manual edits, masks added with **Find**, and crops stay in place. If the rescan fails, existing masks and undo history are kept.
 - **Strict mode.** Candidates need at least 20 characters and 3.5 bits of Shannon entropy per character. UUIDs and 40-character hex IDs are exempt by default. Card numbers must pass a Luhn check.
 - **Storage.** Preferences, including blocklist entries and the destination folder, are stored in plaintext in `preferences.json` under the `app.redan.desktop` configuration directory. Avoid storing actual credentials there. Redan writes no temporary screenshots. OS swap, crash dumps, and third-party clipboard managers are outside its control.
 
